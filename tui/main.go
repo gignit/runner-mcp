@@ -40,6 +40,14 @@ type runSummary struct {
 	LastLineAgeSec int      `json:"lastLineAgeSec"`
 	StderrCount    int      `json:"stderrCount"`
 	Endpoints      []string `json:"endpoints"`
+	Agent          runAgent `json:"agent"`
+}
+
+// runAgent is the sub-agent block of a `runner list` entry. TurnState is the
+// turn's outcome ("running", "complete", "interrupted", "failed"), which can
+// be final while State still says the backend process is running.
+type runAgent struct {
+	TurnState string `json:"turnState"`
 }
 
 // runMeta is the subset of a run's meta.json the TUI cares about for the
@@ -1922,7 +1930,7 @@ func (m model) renderHeader() string {
 	detail := "Select a run to inspect logs and collaborate through runner."
 	if job != nil {
 		parts := []string{
-			statusBadge(job.State, job.Result),
+			statusBadge(job.State, job.Result, job.Agent.TurnState),
 			boldStyle.Render(trimMiddle(job.Name, 32)),
 			mutedStyle.Render(fmt.Sprintf("started %s ago", humanDuration(int(time.Now().Unix()-job.StartedAt)))),
 		}
@@ -2282,7 +2290,7 @@ func (m model) renderModal() string {
 func (m model) renderJobLine(i int, job runSummary) string {
 	width := max(1, m.jobsVP.Width)
 	nameWidth := clampInt(width-12, 8, 24)
-	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result), nameWidth, trimRight(job.Name, nameWidth), humanStartedAt(job.StartedAt))
+	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result, job.Agent.TurnState), nameWidth, trimRight(job.Name, nameWidth), humanStartedAt(job.StartedAt))
 	if job.StderrCount > 0 {
 		line += " err"
 	}
@@ -2556,12 +2564,20 @@ func sortJobs(jobs []runSummary) []runSummary {
 	return jobs
 }
 
-func statusBadge(state, result string) string {
+// statusBadge renders a run's state chip. turnState is the sub-agent turn
+// outcome (empty for regular runs): a sub-agent whose turn is complete shows
+// DONE even while its backend process is still running, because the reply is
+// already final.
+func statusBadge(state, result, turnState string) string {
 	label := strings.ToUpper(state)
 	style := chipStyle
 	switch state {
 	case "running":
 		style = runningBadgeStyle
+		if turnState == "complete" {
+			style = successBadgeStyle
+			label = "DONE"
+		}
 	case "starting":
 		style = secondaryChipStyle
 	case "exited":
@@ -2576,9 +2592,12 @@ func statusBadge(state, result string) string {
 	return style.Render(label)
 }
 
-func jobStateToken(state, result string) string {
+func jobStateToken(state, result, turnState string) string {
 	switch state {
 	case "running":
+		if turnState == "complete" {
+			return "D"
+		}
 		return "R"
 	case "starting":
 		return "S"

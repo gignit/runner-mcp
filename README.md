@@ -387,6 +387,13 @@ still running you get `stillRunning`; poll with `runId` alone to collect
 the reply. `runner_list` surfaces each conversation's `agent` block and
 flags a wedged turn as `stalled: true`.
 
+For a sub-agent run, `terminal: true` means the turn's outcome is final
+(`agent.turnState`: `complete`, `interrupted`, or `failed`) and `result`
+follows the turn. `state` and `exitCode` describe the backend process,
+which can still be shutting down when the reply arrives
+(`agent.processAlive`; `processLingering` in `runner_list`). Read
+`terminal`, not `state`, to decide whether to poll.
+
 **Backends.** `agent: "opencode"` (default), `"claude"`, or `"codex"`,
 chosen when the conversation starts; later turns stay on that backend.
 Each must be installed and authenticated. Model overrides use each

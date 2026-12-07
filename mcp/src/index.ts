@@ -547,7 +547,7 @@ const TOOLS: Tool[] = [
   {
     name: "runner_status",
     description:
-      "Poll a run for terminal/result/exitCode, structured testSummary/failedSections/warnings/endpoints, and only NEW events since this caller's delta cursor (two agents can poll one run independently). Blocking runs auto-wait until terminal or the wait window elapses -- the wait NEVER kills the run; just call again until terminal:true. For adapter-detected test runs (go test AND pytest), testSummary is normalized and failure-proportional: green collapses to counts; red inlines each failing test's assertion detail plus a logRef and ready-to-dispatch runner_section nextCalls. The raw per-package stream is suppressed for adapter runs (delta.suppressedSectionEvents/suppressedDetailEvents); verbose:true or runner_section shows it all.",
+      "Poll a run for terminal/result/exitCode, structured testSummary/failedSections/warnings/endpoints, and only NEW events since this caller's delta cursor (two agents can poll one run independently). Blocking runs auto-wait until terminal or the wait window elapses -- the wait NEVER kills the run; just call again until terminal:true. For sub-agent runs `terminal` means the TURN's outcome is final (agent.turnState: complete|interrupted|failed) while `state`/`exitCode` describe the backend process, which can still be shutting down (agent.processAlive) -- terminal:true is the answer, never poll for state='exited'. For adapter-detected test runs (go test AND pytest), testSummary is normalized and failure-proportional: green collapses to counts; red inlines each failing test's assertion detail plus a logRef and ready-to-dispatch runner_section nextCalls. The raw per-package stream is suppressed for adapter runs (delta.suppressedSectionEvents/suppressedDetailEvents); verbose:true or runner_section shows it all.",
     inputSchema: {
       type: "object",
       required: ["runId"],
@@ -628,7 +628,7 @@ const TOOLS: Tool[] = [
   {
     name: "runner_list",
     description:
-      "Scoreboard of every run in your project, NEWEST first; filter by state and/or name. Use it to find live runs, recover a lost runId, or locate a sub-agent conversation to resume. Each entry carries state/result/duration/pid plus restartCount, lastLine + lastLineAgeSec, endpoints, and failedSections. Dead processes auto-reconcile to state='exited'. Sub-agent entries add an `agent` block (runtime + turn count); a LIVE sub-agent turn silent on both streams is flagged stalled:true + idleSec -- reap with runner_kill or send a fresh turn.",
+      "Scoreboard of every run in your project, NEWEST first; filter by state and/or name. Use it to find live runs, recover a lost runId, or locate a sub-agent conversation to resume. Each entry carries state/result/duration/pid plus restartCount, lastLine + lastLineAgeSec, endpoints, and failedSections. Dead processes auto-reconcile to state='exited'. `state` is the PROCESS. Sub-agent entries add an `agent` block (runtime, turn count, turnState: running|complete|interrupted|failed) and their `result` follows the turn; a turn that is finished while its backend process is still alive shows state='running' + processLingering:true (the reply is ready -- collect it). A turn still IN FLIGHT and silent on both streams is flagged stalled:true + idleSec -- reap with runner_kill or send a fresh turn.",
     inputSchema: {
       type: "object",
       properties: {
@@ -669,7 +669,7 @@ const TOOLS: Tool[] = [
   {
     name: "research_and_code_assistant_agent",
     description:
-      "Delegate a self-contained task, second opinion, or parallel investigation to a peer coding agent with the SAME project files. SEND: pass `ask` -- omit `runId` for a new conversation, use a runner `runId` to continue, or a backend session id (`ses_...`, or a Claude/Codex UUID) to adopt. POLL: pass `runId` alone -- returns `finalReply` when ready, else `stillRunning` + progress. A finished call returns the sub-agent's COMPLETE reply, not a transcript dump. The first turn tells the sub-agent it is a sub-agent and should handle the message directly rather than delegating further; say so in `ask` if you want it to coordinate its own sub-agents. Find conversations via `runner_list` (entries with an `agent` block); `runner_kill` cancels an in-flight turn.",
+      "Delegate a self-contained task, second opinion, or parallel investigation to a peer coding agent with the SAME project files. SEND: pass `ask` -- omit `runId` for a new conversation, use a runner `runId` to continue, or a backend session id (`ses_...`, or a Claude/Codex UUID) to adopt. POLL: pass `runId` alone -- returns `finalReply` when ready, else `stillRunning` + progress. A finished call returns the sub-agent's COMPLETE reply, not a transcript dump. `terminal:true` means the turn's outcome is final; `state` is the backend PROCESS and may still read 'running' for a moment after the reply (agent.processAlive) -- that is not a reason to poll. The first turn tells the sub-agent it is a sub-agent and should handle the message directly rather than delegating further; say so in `ask` if you want it to coordinate its own sub-agents. Find conversations via `runner_list` (entries with an `agent` block); `runner_kill` cancels an in-flight turn.",
     inputSchema: {
       type: "object",
       properties: {

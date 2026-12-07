@@ -387,3 +387,24 @@ func TestReadInputContentSubAgentFallsBackToCmd(t *testing.T) {
 		t.Fatalf("readInputContent = %q, want meta cmd fallback", got)
 	}
 }
+
+func TestCompletedAgentTurnShowsDoneWhileProcessRuns(t *testing.T) {
+	if got := jobStateToken("running", "", "complete"); got != "D" {
+		t.Fatalf("running+complete token = %q, want D", got)
+	}
+	if got := jobStateToken("running", "", "running"); got != "R" {
+		t.Fatalf("running+running token = %q, want R", got)
+	}
+	if got := jobStateToken("running", "", ""); got != "R" {
+		t.Fatalf("regular running token = %q, want R", got)
+	}
+	if got := statusBadge("running", "", "complete"); !strings.Contains(got, "DONE") {
+		t.Fatalf("running+complete badge = %q, want DONE", got)
+	}
+	if got := statusBadge("running", "", ""); !strings.Contains(got, "RUNNING") {
+		t.Fatalf("regular running badge = %q, want RUNNING", got)
+	}
+	if got := statusBadge("exited", "success", "complete"); !strings.Contains(got, "EXITED") {
+		t.Fatalf("exited badge = %q, want EXITED", got)
+	}
+}

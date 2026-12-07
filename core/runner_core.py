@@ -645,22 +645,22 @@ def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -
         pass
 
     rc = proc.wait()
-    _finalize_run(meta_path, stdout_path, rc, meta)
+    _finalize_run(meta_path, stdout_path, rc, meta, pid=proc.pid)
     os._exit(0)
 
 
-def _finalize_run(meta_path: Path, stdout_path: Path, rc: int, meta: dict[str, Any]) -> None:
+def _finalize_run(meta_path: Path, stdout_path: Path, rc: int, meta: dict[str, Any],
+                  pid: int | None = None) -> None:
     """Record a finished run: exit code, end time, and success/failed result
-    (failed on a non-zero exit, a failed section, or a section left open)."""
-    ended_at = int(time.time())
-    meta = _read_json(meta_path) or meta
-    if meta.get("killedAt"):
-        # runner_kill already recorded this run's end; keep its record.
-        return
-    meta["endedAt"] = ended_at
-    meta["exitCode"] = rc
-    meta["state"] = "exited"
+    (failed on a non-zero exit, a failed section, or a section left open).
 
+    `pid` is the process this finalizer owned. meta.json is re-read at the
+    last moment and left untouched when it no longer names that pid: the run
+    dir was reused (a new sub-agent turn, a restart) while this process was
+    exiting, and writing here would stamp the old run's exit over the new
+    one. The log parse runs BEFORE that re-read so the check and the write
+    are adjacent."""
+    ended_at = int(time.time())
     try:
         events = parse_events(stdout_path, parser_hint=meta.get("parser", "auto"))
         sections = build_sections(events)
@@ -669,6 +669,17 @@ def _finalize_run(meta_path: Path, stdout_path: Path, rc: int, meta: dict[str, A
     except Exception:
         any_failed = False
         any_open = False
+
+    meta = _read_json(meta_path) or meta
+    if pid is not None and meta.get("pid") != pid:
+        # meta.json belongs to a newer process now; its finalizer records it.
+        return
+    if meta.get("killedAt"):
+        # runner_kill already recorded this run's end; keep its record.
+        return
+    meta["endedAt"] = ended_at
+    meta["exitCode"] = rc
+    meta["state"] = "exited"
     if rc != 0 or any_failed or any_open:
         meta["result"] = "failed"
     else:
@@ -737,7 +748,10 @@ def cmd_supervise(args: argparse.Namespace) -> int:
     meta["shellPath"] = exe
     _atomic_write_json(meta_path, meta)
 
+    started_pid: list[int] = []
+
     def on_started(proc) -> None:
+        started_pid.append(proc.pid)
         m = _read_json(meta_path) or meta
         m["pid"] = proc.pid
         m["pidCreatedAt"] = _win.process_create_time(proc.pid)
@@ -750,7 +764,8 @@ def cmd_supervise(args: argparse.Namespace) -> int:
     if not pid_path.exists():
         # The command never started; give the caller something to read.
         pid_path.write_text("0")
-    _finalize_run(meta_path, stdout_path, rc, _read_json(meta_path) or meta)
+    _finalize_run(meta_path, stdout_path, rc, _read_json(meta_path) or meta,
+                  pid=started_pid[0] if started_pid else None)
     return 0
 
 
@@ -827,52 +842,26 @@ def _block_until_terminal(
     start = time.time()
     deadline = start + BLOCKING_WAIT_SEC
     meta_path = rdir / FILE_META
+
+    def _read_state() -> tuple[dict[str, Any], list[ParsedEvent], list[Section], dict[str, Any]]:
+        m = _read_json(meta_path, default={}) or {}
+        evs = parse_events(rdir / FILE_STDOUT, parser_hint=m.get("parser", "auto"))
+        secs = build_sections(evs)
+        return m, evs, secs, synthesize_run_state(m, secs)
+
     while True:
         time.sleep(_next_poll_interval(time.time() - start))
-        meta = _read_json(meta_path, default={}) or {}
-        events = parse_events(rdir / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
-        sections = build_sections(events)
-        synth = synthesize_run_state(meta, sections)
-        terminal = synth["state"] == "exited"
-
-        # Agent-mode early exit: for sub-agent runs, the wrapping
-        # process may not have died yet (opencode sometimes hangs
-        # retrying a rate-limited request) but we already have enough
-        # signal to call this turn done. Peek the per-runtime view --
-        # if finalReply OR interrupted are present, the turn has
-        # reached its outcome and there's no value in waiting longer.
-        # We force terminal=True so _build_status_response shapes the
-        # response as the focused finalReply / interrupted form.
-        #
-        # On interrupted (rate-limited / wedged opencode retrying):
-        # we ALSO kill the spawned process group. The turn is dead;
-        # leaving the process around just burns provider quota on
-        # retries that will all fail the same way. The conversation
-        # state is preserved on the backend (session id is intact)
-        # so the agent can dispatch 'continue' to resume cleanly.
-        #
-        # On finalReply: we do NOT kill. The process is finishing
-        # its normal exit path (rendering, fd cleanup) and will be
-        # gone within milliseconds on its own.
-        if not terminal and meta.get("agentRuntime"):
-            agents_mod = _agents_module()
-            runtime = agents_mod.get(meta["agentRuntime"]) if agents_mod else None
-            if runtime is not None:
-                try:
-                    # compact_view with terminal=True so its internal
-                    # interrupted gate doesn't suppress the signal --
-                    # we ARE asking about terminal state here.
-                    peek = runtime.compact_view(rdir, terminal=True)
-                except Exception:
-                    peek = None
-                if peek and peek.get("interrupted"):
-                    # Kill the wedged process group, then refresh
-                    # meta/synth so the response reflects the kill.
-                    meta = _kill_run_pgroup(rdir, meta)
-                    synth = synthesize_run_state(meta, sections)
-                    terminal = True
-                elif peek and peek.get("finalReply"):
-                    terminal = True
+        meta, events, sections, synth = _read_state()
+        # Sub-agent runs are terminal when the TURN reaches its outcome
+        # (final reply, interruption, or a process exit without either),
+        # which can precede the backend process exiting: opencode keeps
+        # shutting down MCP servers for a second or more after its final
+        # reply, and sometimes hangs retrying a rate-limited request.
+        # _settle_agent_turn derives that outcome (and reaps a wedged,
+        # interrupted backend); runner_status uses the same pair of calls,
+        # so both entry points end their wait on the same condition.
+        meta, synth, turn = _settle_agent_turn(rdir, meta, sections, synth)
+        terminal = _run_is_terminal(synth, turn)
 
         if terminal or time.time() >= deadline:
             # Build the final response: a status snapshot plus the start info
@@ -886,6 +875,7 @@ def _block_until_terminal(
                 new_stderr_count=_count_lines(rdir / FILE_STDERR),
                 rdir=rdir,
                 verbose=False,
+                turn=turn,
             )
             # On elapse, surface the "still running" hint. The follow-up
             # protocol differs by run kind: regular runs poll
@@ -2313,6 +2303,91 @@ def synthesize_run_state(meta: dict[str, Any], sections: list[Section]) -> dict[
     }
 
 
+# What a sub-agent turn's outcome means for the surfaced `result`. A turn
+# still in flight has no result yet.
+_TURN_RESULT = {"complete": "success", "interrupted": "interrupted", "failed": "failed"}
+
+
+def _agent_turn_state(rdir: Path, meta: dict[str, Any], synth: dict[str, Any]) -> dict[str, Any] | None:
+    """The outcome of a sub-agent run's current turn -- the single place it
+    is derived. Returns None for regular runs (and when the run's backend
+    is unavailable), where the process state is all there is.
+
+    A turn and its backend process are two different facts. The turn's
+    outcome is written in the backend's event log, and the process can
+    outlive it: opencode keeps shutting down MCP servers after its final
+    reply, or hangs retrying a rate-limited request. Every reader (the
+    dispatch tool, runner_status, runner_list) takes the turn from here so
+    none of them can report a finished turn as still running.
+
+      turnState:
+        "complete"     the backend emitted its final reply
+        "interrupted"  a backend error ended the turn without one
+        "failed"       the process exited with neither
+        "running"      none of the above yet
+      processAlive:    the backend process has not exited
+      view:            the backend's compact_view (read once, here), or None
+    """
+    runtime_name = meta.get("agentRuntime")
+    if not runtime_name:
+        return None
+    agents = _agents_module()
+    runtime = agents.get(runtime_name) if agents is not None and hasattr(agents, "get") else None
+    if runtime is None or not hasattr(runtime, "compact_view"):
+        return None
+    process_alive = synth["state"] != "exited"
+    try:
+        # terminal=True: the question IS whether the turn is over, so the
+        # backend must not hold an interruption back until the process dies.
+        view = runtime.compact_view(rdir, terminal=True, started_at=meta.get("startedAt"))
+    except Exception:
+        # A failed view must not break status; the process state decides.
+        view = None
+    if view and view.get("finalReply"):
+        turn_state = "complete"
+    elif view and view.get("interrupted"):
+        turn_state = "interrupted"
+    elif not process_alive:
+        turn_state = "failed"
+    else:
+        turn_state = "running"
+    return {"turnState": turn_state, "processAlive": process_alive, "view": view}
+
+
+def _settle_agent_turn(
+    rdir: Path,
+    meta: dict[str, Any],
+    sections: list[Section],
+    synth: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Derive the turn state for a status-style read and reap a wedged
+    backend. Returns (meta, synth, turn); turn is None for regular runs.
+
+    An interrupted turn whose process is still alive is a backend retrying
+    a request that keeps failing the same way: it only burns provider
+    quota. The process group is killed here and meta/synth refreshed so the
+    response reflects it. The conversation survives (the backend session id
+    is kept), so the caller resumes with a new ask on the same runId.
+
+    A complete turn's process is NOT killed: it is on its normal exit path
+    and may still be persisting the session.
+    """
+    turn = _agent_turn_state(rdir, meta, synth)
+    if turn is not None and turn["turnState"] == "interrupted" and turn["processAlive"]:
+        meta = _kill_run_pgroup(rdir, meta)
+        synth = synthesize_run_state(meta, sections)
+        turn = dict(turn, processAlive=synth["state"] != "exited")
+    return meta, synth, turn
+
+
+def _run_is_terminal(synth: dict[str, Any], turn: dict[str, Any] | None) -> bool:
+    """Whether there is nothing left to wait for: the turn has an outcome
+    (sub-agent runs) or the process has exited (everything else)."""
+    if turn is not None:
+        return turn["turnState"] != "running"
+    return synth["state"] == "exited"
+
+
 # -----------------------------------------------------------------------------
 # Tracker (per-agent delta cursor)
 # -----------------------------------------------------------------------------
@@ -2371,6 +2446,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     events: list[ParsedEvent] = []
     sections: list[Section] = []
     synth: dict[str, Any] = {}
+    turn: dict[str, Any] | None = None
     if should_wait:
         start = time.time()
         deadline = start + BLOCKING_WAIT_SEC
@@ -2380,7 +2456,11 @@ def cmd_status(args: argparse.Namespace) -> int:
             # Re-read meta in case the daemon finalized exitCode/state
             meta = _read_json(rdir / FILE_META, default=meta) or meta
             synth = synthesize_run_state(meta, sections)
-            if synth["state"] == "exited":
+            # Same exit condition as the blocking start / dispatch path
+            # (_block_until_terminal): a sub-agent run is done when its
+            # turn has an outcome, even if the backend process lingers.
+            meta, synth, turn = _settle_agent_turn(rdir, meta, sections, synth)
+            if _run_is_terminal(synth, turn):
                 break
             if time.time() >= deadline:
                 break
@@ -2389,6 +2469,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         events = parse_events(rdir / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
         sections = build_sections(events)
         synth = synthesize_run_state(meta, sections)
+        meta, synth, turn = _settle_agent_turn(rdir, meta, sections, synth)
 
     # Persist final state if the synthesizer detected a crash and meta is stale
     if synth["state"] != meta.get("state") or synth.get("exitCode") != meta.get("exitCode"):
@@ -2437,12 +2518,13 @@ def cmd_status(args: argparse.Namespace) -> int:
         new_stderr_count=new_stderr_count,
         rdir=rdir,
         verbose=args.verbose,
+        turn=turn,
     )
 
     # If we waited and the run is still active, attach the same
     # "stillRunning + followUp" fields the blocking start path uses --
     # the agent's protocol stays uniform across both entry points.
-    if should_wait and synth["state"] != "exited":
+    if should_wait and not _run_is_terminal(synth, turn):
         _attach_still_running(response, meta)
 
     # Optional embedded grep so the agent can ask "what's the status AND
@@ -2702,8 +2784,16 @@ def _build_status_response(
     new_stderr_count: int,
     rdir: Path,
     verbose: bool,
+    turn: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Construct the agent-friendly status response (Buddy-trimmed shape)."""
+    """Construct the agent-friendly status response (Buddy-trimmed shape).
+
+    `turn` is the sub-agent turn state from _settle_agent_turn /
+    _agent_turn_state (None for regular runs). For a sub-agent run it, not
+    the process, decides `terminal`, `result` and the poll hints: the reply
+    is final the moment the backend emits it, while `state` / `exitCode`
+    keep describing the backend process, which may still be shutting down.
+    """
     # For agent-conversation runs (research_and_code_assistant_agent), lazily
     # extract the backend sessionId from stderr.log NDJSON and persist it to
     # meta.json on first capture. No-op for regular runs.
@@ -2711,7 +2801,9 @@ def _build_status_response(
     state = synth["state"]
     result = synth["result"]
     exit_code = synth["exitCode"]
-    terminal = state == "exited"
+    terminal = _run_is_terminal(synth, turn)
+    if turn is not None:
+        result = _TURN_RESULT.get(turn["turnState"])
     started_at = meta.get("startedAt", int(time.time()))
     ended_at = meta.get("endedAt")
     duration_sec = (ended_at if ended_at is not None else int(time.time())) - started_at
@@ -2976,7 +3068,7 @@ def _build_status_response(
         response["stderrSample"] = stderr_sample
     # pollAfterSec is omitted entirely when terminal -- no point recommending
     # a poll cadence for a finished run.
-    poll_after = _suggest_poll_after(state, stalled_for_sec, len(new_events))
+    poll_after = None if terminal else _suggest_poll_after(state, stalled_for_sec, len(new_events))
     if poll_after is not None:
         response["pollAfterSec"] = poll_after
     # runRoot is verbose-only -- agents should never need to read raw logs;
@@ -3037,23 +3129,23 @@ def _build_status_response(
     # Each agent backend implements its own compact_view() because event
     # shapes are backend-specific (opencode NDJSON looks nothing like
     # what claude or other backends produce).
-    agent_compact: dict[str, Any] | None = None
-    if meta.get("agentRuntime"):
-        agents = _agents_module()
-        if agents is not None:
-            runtime = agents.get(meta["agentRuntime"]) if hasattr(agents, "get") else None
-            if runtime is not None and hasattr(runtime, "compact_view"):
-                try:
-                    agent_compact = runtime.compact_view(
-                        rdir,
-                        terminal=terminal,
-                        started_at=meta.get("startedAt"),
-                    )
-                except Exception:
-                    # compact_view failures must not break status. Fall
-                    # back to surfacing nothing agent-specific; the
-                    # standard fields above still describe the run.
-                    agent_compact = None
+    #
+    # The view was read once, by _agent_turn_state, together with the turn
+    # state that shaped `terminal` above -- so the two can never disagree.
+    agent_compact: dict[str, Any] | None = turn["view"] if turn is not None else None
+    if turn is not None:
+        agent_block = response.setdefault("agent", {"runtime": meta["agentRuntime"]})
+        agent_block["turnState"] = turn["turnState"]
+        if terminal and turn["processAlive"]:
+            # Truthful about the process without leaving the caller in
+            # doubt: `state` still says running, and that is not a reason
+            # to poll.
+            agent_block["processAlive"] = True
+            agent_block["processNote"] = (
+                "The turn's outcome is final; the backend process is still "
+                "shutting down, which is why state is not 'exited' yet. Do "
+                "not poll for it. A new ask on this runId replaces it."
+            )
         if agent_compact:
             # Refresh the agent block's progress fields with the freshly
             # computed values (the extract() summary above is good for
@@ -3132,9 +3224,9 @@ def _build_status_response(
                     f"where it left off. Do NOT poll for this turn's reply; "
                     f"there isn't one."
                 )
-                # Demote the surface result so the caller's checks for
-                # `result === "success"` don't fire on an incomplete turn.
-                response["result"] = "interrupted"
+                # `result` is already "interrupted" (see _TURN_RESULT), so
+                # the caller's checks for `result === "success"` don't
+                # fire on an incomplete turn.
 
     # Surface the agent's own description back so they can remember why
     # they started this run. Only emitted when set -- keeps responses
@@ -3616,7 +3708,7 @@ def _read_line_range(path: Path, start: int, end: int, *, tail: int | None = Non
 # List + Kill + Purge
 # -----------------------------------------------------------------------------
 
-_LIST_CACHE_VERSION = 1
+_LIST_CACHE_VERSION = 2
 
 
 def _list_cache_key(d: Path) -> dict[str, Any]:
@@ -3778,6 +3870,9 @@ def cmd_list(args: argparse.Namespace) -> int:
         events = parse_events(d / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
         sections = build_sections(events)
         synth = synthesize_run_state(meta, sections)
+        # Sub-agent runs: the turn's outcome, from the same deriver the
+        # status paths use. Read-only here -- listing never kills.
+        turn = _agent_turn_state(d, meta, synth)
 
         # Last stdout line + age (cheap on small files; for huge files we
         # only read the last 4 KB)
@@ -3804,7 +3899,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             "runId": meta["runId"],
             "name": meta.get("name", "run"),
             "state": synth["state"],
-            "result": synth["result"],
+            "result": _TURN_RESULT.get(turn["turnState"]) if turn is not None else synth["result"],
             "durationSec": (meta.get("endedAt") or now) - meta.get("startedAt", now),
             "startedAt": meta.get("startedAt"),
             "exitCode": synth["exitCode"],
@@ -3836,17 +3931,32 @@ def cmd_list(args: argparse.Namespace) -> int:
                 agent_entry["backendSessionId"] = agent_summary["sessionId"]
             entry["agent"] = agent_entry
 
-        # Stall detection for LIVE agent turns. The process is alive (else
-        # _reconcile_running_meta would have flipped it to exited above), but
-        # if BOTH output streams have gone silent past AGENT_STALL_SEC the
-        # backend stream almost certainly died mid-turn (opencode ends the
-        # turn without a reason=stop / error event, leaving the process idle
-        # in its event loop). Surface stalled=true + idleSec so the run stops
-        # masquerading as a healthy 'running' job. Non-destructive: we never
-        # kill it here; the operator/agent decides (runner_kill to reap).
+        if turn is not None:
+            entry.setdefault("agent", {"runtime": meta["agentRuntime"]})["turnState"] = turn["turnState"]
+
+        # Liveness flags for sub-agent runs whose process is alive (else
+        # _reconcile_running_meta would have flipped it to exited above).
+        # Non-destructive either way: we never kill here; the
+        # operator/agent decides (runner_kill to reap).
         if synth["state"] == "running" and meta.get("agentRuntime"):
             idle = _stream_idle_sec(d, now)
-            if idle is not None and idle >= AGENT_STALL_SEC:
+            if turn is not None and turn["turnState"] != "running":
+                # The turn already has its outcome and the backend process
+                # simply has not exited (still shutting down, or hung after
+                # replying). That is not a stall: nothing is pending, and
+                # the reply is available now.
+                entry["processLingering"] = True
+                entry["agent"]["processLingering"] = True
+                if idle is not None:
+                    entry["idleSec"] = idle
+                    entry["agent"]["idleSec"] = idle
+            elif idle is not None and idle >= AGENT_STALL_SEC:
+                # Stall: a turn still in flight with BOTH output streams
+                # silent past AGENT_STALL_SEC. The backend stream almost
+                # certainly died mid-turn (opencode ends the turn without a
+                # reason=stop / error event, leaving the process idle in
+                # its event loop). Surface stalled=true + idleSec so the
+                # run stops masquerading as a healthy 'running' job.
                 entry["stalled"] = True
                 entry["idleSec"] = idle
                 entry.setdefault("agent", {})["stalled"] = True

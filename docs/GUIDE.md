@@ -174,6 +174,13 @@ call returns the peer agent's answer decision-first, not a transcript:
   `blocking:false` dispatch) returns `stillRunning` + a follow-up hint;
   poll with `runId` alone (no `ask`) to collect `finalReply` when
   ready. `runner_list` flags a wedged turn as `stalled:true` + `idleSec`.
+- `terminal` vs `state` -- for a sub-agent run `terminal:true` means the
+  TURN's outcome is final (`agent.turnState`: `complete` / `interrupted`
+  / `failed`), and `result` follows it. `state` and `exitCode` describe
+  the backend PROCESS, which can outlive its reply by a moment: you may
+  see `terminal:true` with `state:"running"` and `agent.processAlive`.
+  The reply is complete -- do not poll for `state:"exited"`. `runner_list`
+  shows the same thing as `agent.turnState` + `processLingering:true`.
 
 **Sub-agent turn recovery.**
 
