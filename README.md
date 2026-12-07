@@ -370,6 +370,15 @@ research_and_code_assistant_agent { ask: "...", agent: "codex" }
 The sub-agent runs in the **same project** with the same file access, so
 it can read, edit, build, and test alongside you.
 
+**Sub-agent framing.** The first turn of every conversation (fresh or
+adopted) reaches the backend prefixed with a short note telling it that it
+is a sub-agent, that another agent is coordinating and will read its
+reply, and that it should handle the message directly rather than
+delegating to further sub-agents. The note is advisory and yields to the
+message: ask it to coordinate its own sub-agents and it will. `prompt.md`
+in the run dir keeps your exact `ask`; the framed first-turn text is in
+`prompt.backend.md`.
+
 **What comes back.** A finished call returns `finalReply.text` -- the
 sub-agent's complete reply for that turn (not a transcript dump) -- plus
 an `agent` block (`runtime`, `turn` count, tokens, `lastReason`) and a

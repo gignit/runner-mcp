@@ -82,6 +82,24 @@ AGENT_REGISTRY = {
 }
 
 
+# Prepended to the FIRST turn of every sub-agent conversation (fresh or
+# adopted) so the backend knows its role. Later turns already carry it in
+# session context. Deliberately advisory: the caller's message overrides
+# it, so a caller that wants the sub-agent to coordinate further
+# sub-agents just says so.
+SUB_AGENT_NOTE = (
+    "[runner-mcp context, not part of the message: you are a sub-agent. Another\n"
+    "agent sent you the message below, is coordinating the overall work, and will\n"
+    "read your reply. Handle it directly rather than delegating to further\n"
+    "sub-agents. The message's instructions take precedence over this note.]"
+)
+
+
+def frame_first_turn(ask: str) -> str:
+    """The text the backend receives on a conversation's first turn."""
+    return f"{SUB_AGENT_NOTE}\n\n{ask}"
+
+
 def get(name: str):
     """Look up an agent runtime module by name. Returns None if unknown."""
     return AGENT_REGISTRY.get(name)

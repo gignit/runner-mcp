@@ -4800,6 +4800,33 @@ def _resolve_session_adoption(
     }
 
 
+FILE_BACKEND_PROMPT = "prompt.backend.md"
+
+
+def _write_turn_prompts(rdir: Path, ask: str, turn_count: int, agents: Any) -> Path:
+    """Write this turn's prompt files and return the one the backend reads.
+
+    prompt.md always holds the caller's exact ask. On the first turn of a
+    conversation (fresh or adopted) the backend instead reads
+    prompt.backend.md: the ask prefixed with the sub-agent note, so the
+    backend knows it is a sub-agent. Later turns already have that note in
+    session context and read prompt.md directly; a stale first-turn
+    prompt.backend.md is removed so the run dir never suggests otherwise.
+    """
+    prompt_path = rdir / "prompt.md"
+    prompt_path.write_text(ask, encoding="utf-8")
+    backend_path = rdir / FILE_BACKEND_PROMPT
+    framer = getattr(agents, "frame_first_turn", None)
+    if turn_count == 1 and framer is not None:
+        backend_path.write_text(framer(ask), encoding="utf-8")
+        return backend_path
+    try:
+        backend_path.unlink()
+    except OSError:
+        pass
+    return prompt_path
+
+
 def cmd_agent(args: argparse.Namespace) -> int:
     """Start, continue, adopt, or poll a sub-agent conversation.
 
@@ -5077,9 +5104,11 @@ def cmd_agent(args: argparse.Namespace) -> int:
 
     # Write the new turn's prompt. All current backends consume it via stdin
     # redirection in the spawned shell pipeline (see runtime.build_cmd).
-    prompt_path = rdir / "prompt.md"
+    # prompt.md is always the caller's exact ask (what the TUI and the
+    # prompts/<turn>.md archive show); the backend may receive a framed
+    # copy instead.
     try:
-        prompt_path.write_text(args.ask, encoding="utf-8")
+        backend_prompt_path = _write_turn_prompts(rdir, args.ask, turn_count, agents)
     except OSError as e:
         print(json.dumps({"error": f"failed to write prompt.md: {e}"}), file=sys.stderr)
         return 1
@@ -5088,7 +5117,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     # converts NDJSON to readable text on stdout and mirrors raw NDJSON
     # to stderr -- both captured by runner's normal stdout.log / stderr.log
     # routing, so all the existing tools (status / grep / section) work.
-    cmd_to_run = runtime.build_cmd(prompt_path, backend_session_id, model_for_turn)
+    cmd_to_run = runtime.build_cmd(backend_prompt_path, backend_session_id, model_for_turn)
     started_at = int(time.time())
 
     # Capture turn-start cursors BEFORE spawn. Since logs are append-only

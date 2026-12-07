@@ -669,7 +669,7 @@ const TOOLS: Tool[] = [
   {
     name: "research_and_code_assistant_agent",
     description:
-      "Delegate a self-contained task, second opinion, or parallel investigation to a peer coding agent with the SAME project files. SEND: pass `ask` -- omit `runId` for a new conversation, use a runner `runId` to continue, or a backend session id (`ses_...`, or a Claude/Codex UUID) to adopt. POLL: pass `runId` alone -- returns `finalReply` when ready, else `stillRunning` + progress. A finished call returns the sub-agent's COMPLETE reply, not a transcript dump. Find conversations via `runner_list` (entries with an `agent` block); `runner_kill` cancels an in-flight turn.",
+      "Delegate a self-contained task, second opinion, or parallel investigation to a peer coding agent with the SAME project files. SEND: pass `ask` -- omit `runId` for a new conversation, use a runner `runId` to continue, or a backend session id (`ses_...`, or a Claude/Codex UUID) to adopt. POLL: pass `runId` alone -- returns `finalReply` when ready, else `stillRunning` + progress. A finished call returns the sub-agent's COMPLETE reply, not a transcript dump. The first turn tells the sub-agent it is a sub-agent and should handle the message directly rather than delegating further; say so in `ask` if you want it to coordinate its own sub-agents. Find conversations via `runner_list` (entries with an `agent` block); `runner_kill` cancels an in-flight turn.",
     inputSchema: {
       type: "object",
       properties: {
