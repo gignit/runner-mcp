@@ -1,0 +1,68 @@
+"""Publish only documented commands. Types, choices and required inputs come from the CLI."""
+
+import json
+from pathlib import Path
+
+from core.cli import command_tree
+from lib import agents
+
+AGENT = "research_and_code_assistant_agent"
+HELP = json.loads(Path(__file__).with_name("tool_help.json").read_text(encoding="utf-8"))
+_, COMMANDS = command_tree()
+
+
+def describe(name):
+    command = "agent" if name == AGENT else name.removeprefix("runner_").replace("_", "-")
+    description, hints = HELP[name]
+    fields, options, required = {}, {}, []
+    for action in COMMANDS[command]._actions:
+        flag = action.option_strings[0]
+        if action.dest in ("help", "pretty") or flag in ("--no-blocking", "--no-wait"):
+            continue
+        first, *tail = flag[2:].split("-")
+        key = first + "".join(word.capitalize() for word in tail)
+        kind = "boolean" if action.nargs == 0 else "integer" if action.type is int else "string"
+        field = {"type": kind, "description": hints.get(key, action.help or key)}
+        if action.choices:
+            field["enum"] = list(action.choices)
+        if action.required:
+            required.append(key)
+        fields[key], options[key] = field, flag
+    if command == "agent":
+        fields["listModels"] = dict(type="boolean", description=hints["listModels"])
+        fields["agent"].update(enum=agents.names(), description=agents.description())
+    schema = dict(type="object", properties=fields, required=required, additionalProperties=False)
+    return dict(name=name, description=description, inputSchema=schema), command, options
+
+
+CATALOG = {name: describe(name) for name in HELP}
+
+
+def arguments(name, values):
+    if name not in CATALOG or not isinstance(values, dict):
+        raise ValueError("Unknown tool or invalid arguments")
+    tool, command, options = CATALOG[name]
+    schema = tool["inputSchema"]
+    missing = set(schema["required"]) - values.keys()
+    if missing:
+        raise ValueError(f"Missing required fields: {sorted(missing)}")
+    args = [command]
+    for key, value in values.items():
+        field = schema["properties"].get(key)
+        if not field or type(value) is not {"integer": int, "string": str, "boolean": bool}[field["type"]]:
+            raise ValueError(f"Unknown field or wrong type: {key}")
+        if "enum" in field and value not in field["enum"]:
+            raise ValueError(f"Invalid {key}, expected one of {field['enum']}")
+        if key == "listModels":
+            if value:
+                if values.keys() - {"agent", key}:
+                    raise ValueError("listModels accepts only an optional agent")
+                args[0] = "models"
+        elif type(value) is bool:
+            if value:
+                args.append(options[key])
+            elif key in ("blocking", "wait"):
+                args.append("--no-" + key)
+        else:
+            args.append(f"{options[key]}={value}")
+    return args

@@ -88,8 +88,7 @@ def main() -> int:
         # via fd inheritance). Emit a one-line pointer so stdout
         # isn't empty when the caller looks at it.
         sys.stdout.write(
-            "[no events] opencode produced no JSON output; "
-            "see stderr.log for the raw cause.\n"
+            "[no events] opencode produced no JSON output; see stderr.log for the raw cause.\n"
         )
         sys.stdout.flush()
     return 0

@@ -1,7 +1,8 @@
 # Runner -- Agent Guide
 
-The tool descriptions are the primary reference. This guide adds the
-purpose and the facts they don't cover. Direct, no padding.
+Call `runner_diagnostics` to check the active version and backend availability.
+Version 1 manages its own runs. Continue agent sessions with the agent tool
+and the existing runId. Reserve `runner_restart` for command runs.
 
 ## runner_status is the only source of truth (aborts are not)
 
@@ -36,10 +37,10 @@ first banner.
   `state`, `result`, `exitCode`, `endpoints`, `testSummary`,
   `warnings`, plus a delta of only what's new since you last looked.
   You never trade completeness for context budget.
-- **Multi-agent collaboration.** Delegate to opencode, Claude Code, or
-  Codex peer agents with true multi-turn conversations: session resume
+- **Multi-agent collaboration.** Delegate to opencode, Claude Code, Codex, or
+  GitHub Copilot CLI with true multi-turn conversations: session resume
   across turns, and adoption of sessions started outside runner
-  (opencode `ses_...`; Claude/Codex UUIDs, including cross-project
+  (opencode `ses_...`; Claude/Codex/Copilot UUIDs, including cross-project
   sessions). Choose with `agent`; opencode remains the default.
 - **Remote / SSH commands.** Run `ssh host '...'` builds, installs, and
   deploys through runner: the full remote stdout/stderr is captured, the
@@ -163,7 +164,7 @@ call returns the peer agent's answer decision-first, not a transcript:
 
 - `finalReply.text` -- the sub-agent's COMPLETE reply for the turn.
   This is the answer; read it, don't go hunting in the logs.
-- `agent` block -- `runtime` (opencode/claude/codex), `turn` count,
+- `agent` block -- `runtime` (opencode/claude/codex/copilot), `turn` count,
   `backendSessionId`, `toolCallCount`, `tokensSoFar`, `lastReason`
   (`completed` / `interrupted`). Confirms which backend ran and how
   much work it did.

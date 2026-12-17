@@ -37,10 +37,7 @@ def main() -> int:
             sys.stdout.flush()
 
     if not saw_event:
-        sys.stdout.write(
-            "[no events] codex produced no JSON output; "
-            "see stderr.log for the raw cause.\n"
-        )
+        sys.stdout.write("[no events] codex produced no JSON output; see stderr.log for the raw cause.\n")
         sys.stdout.flush()
     return 0
 

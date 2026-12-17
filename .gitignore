@@ -1,8 +1,6 @@
 # Build artifacts
 /bin/
 /dist/
-/mcp/dist/
-/mcp/node_modules/
 
 # Go test binaries
 /tui/*.test

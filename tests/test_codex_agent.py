@@ -9,9 +9,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import runner_core
+from core import (
+    conversations,
+)
 from lib.agents import codex
-
 
 SESSION_ID = "019fa2b2-15f4-7a40-8d16-e3977765d17e"
 
@@ -163,19 +164,22 @@ class CodexEventTests(unittest.TestCase):
         log = (
             "2026-10-18T16:14:13.322584Z ERROR rmcp::transport::worker: worker quit "
             "with fatal: Transport channel closed, when AuthRequired(AuthRequiredError "
-            "{ www_authenticate_header: \"Bearer resource_metadata=...\" })"
+            '{ www_authenticate_header: "Bearer resource_metadata=..." })'
         )
         (self.rdir / "stderr.log").write_text(
-            json.dumps({"type": "thread.started", "thread_id": SESSION_ID}) + "\n"
-            + log + "\n"
-            + json.dumps({"type": "turn.started"}) + "\n",
+            json.dumps({"type": "thread.started", "thread_id": SESSION_ID})
+            + "\n"
+            + log
+            + "\n"
+            + json.dumps({"type": "turn.started"})
+            + "\n",
             encoding="utf-8",
         )
         # runner's blocking poll peeks with terminal=True and kills the run on
         # an interrupt, so check that shape.
         view = codex.compact_view(self.rdir, terminal=True, started_at=None)
         self.assertIsNone(view["interrupted"])
-        progress = codex.live_progress(self.rdir, started_at=None)
+        progress = codex.compact_view(self.rdir, terminal=False)["progress"]
         self.assertIn("AuthRequired", " ".join(progress["backendErrors"] or []))
 
     def test_current_turn_cursor_excludes_prior_reply(self) -> None:
@@ -200,15 +204,17 @@ class CodexEventTests(unittest.TestCase):
             encoding="utf-8",
         )
         (self.rdir / "meta.json").write_text(
-            json.dumps({
-                "agentTurnCursors": [
-                    {"turn": 1, "stderrByte": 0},
-                    {"turn": 2, "stderrByte": len(first_text.encode())},
-                ]
-            }),
+            json.dumps(
+                {
+                    "agentTurnCursors": [
+                        {"turn": 1, "stderrByte": 0},
+                        {"turn": 2, "stderrByte": len(first_text.encode())},
+                    ]
+                }
+            ),
             encoding="utf-8",
         )
-        reply = codex.final_reply(self.rdir)
+        reply = codex.compact_view(self.rdir, terminal=True)["finalReply"]
         self.assertEqual(reply["text"], "new")
         self.assertEqual(reply["totalTokens"], 3)
 
@@ -234,10 +240,12 @@ class CodexSessionTests(unittest.TestCase):
         transcript = directory / f"rollout-2026-07-27T00-00-00-{session_id}.jsonl"
         write_jsonl(
             transcript,
-            [{
-                "type": "session_meta",
-                "payload": {"id": session_id, "cwd": str(cwd)},
-            }],
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {"id": session_id, "cwd": str(cwd)},
+                }
+            ],
         )
         return transcript
 
@@ -260,14 +268,18 @@ class CodexCatalogTests(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess(
             ["codex"],
             0,
-            stdout=json.dumps({
-                "models": [{
-                    "slug": "gpt-test",
-                    "display_name": "GPT Test",
-                    "description": "fixture",
-                    "visibility": "list",
-                }]
-            }),
+            stdout=json.dumps(
+                {
+                    "models": [
+                        {
+                            "slug": "gpt-test",
+                            "display_name": "GPT Test",
+                            "description": "fixture",
+                            "visibility": "list",
+                        }
+                    ]
+                }
+            ),
             stderr="",
         )
         self.assertEqual(codex.available_models()[0]["model"], "gpt-test")
@@ -295,7 +307,7 @@ class AdoptionResolutionTests(unittest.TestCase):
             def get(name: str) -> Runtime:
                 return Runtime()
 
-        result = runner_core._resolve_session_adoption(
+        result = conversations._resolve_session_adoption(
             Registry(),
             SESSION_ID,
             None,

@@ -1,6 +1,6 @@
 # runner-mcp -- build / install / release
 #
-#   make build     Compile for THIS machine (TS -> mcp/dist, Go TUI -> bin/).
+#   make build     Compile for THIS machine (Python MCP, Go TUI -> bin/).
 #   make install   Build, stage a local release tarball, then run install.sh
 #                  against it (dogfoods the exact installer users run).
 #   make release   Cross-compile all targets, bundle tarballs (zips for
@@ -18,7 +18,6 @@ VERSION     := $(shell cat VERSION)
 REPO        := gignit/runner-mcp
 
 ROOT        := $(shell pwd)
-MCP_DIR     := $(ROOT)/mcp
 TUI_DIR     := $(ROOT)/tui
 BIN_DIR     := $(ROOT)/bin
 DIST_DIR    := $(ROOT)/dist
@@ -38,7 +37,9 @@ all: build
 
 help:
 	@echo "runner-mcp targets:"
-	@echo "  build     Compile for this machine (mcp/dist + bin/runner-cli)"
+	@echo "  build     Compile for this machine (Python catalog + bin/runner-cli)"
+	@echo "  check     Run unit and MCP tests, shell checks and go vet"
+	@echo "  doctor    Diagnose the checkout and available agent CLIs"
 	@echo "  install   Build + run install.sh locally (dogfoods the installer)"
 	@echo "  release   Cross-compile all platforms + publish GitHub Release"
 	@echo "  clean     Remove build artifacts"
@@ -50,14 +51,21 @@ help:
 build: build-mcp build-tui
 	@echo "+ Built $(TOOL) v$(VERSION) for $(HOST_PLATFORM)"
 
-# --omit=optional: @anthropic-ai/claude-agent-sdk's optionalDependencies are
-# ~100MB platform-specific vendored claude binaries. The payload ships
-# mcp/node_modules to EVERY platform, so those must never be installed --
-# lib/agents/claude_runner.mjs uses the user's own `claude` executable instead.
 build-mcp:
-	@echo "> Building MCP server (TypeScript -> mcp/dist)"
-	@cd "$(MCP_DIR)" && npm install --omit=optional --silent && npm run build --silent
-	@echo "+ MCP built at $(MCP_DIR)/dist"
+	@python3 -c 'from core.protocol import CATALOG; assert CATALOG'
+	@echo "+ Python server and command catalog loaded"
+
+.PHONY: test check doctor
+test:
+	python3 -B -m unittest discover -s tests
+	cd tui && go test ./...
+
+check: test build-mcp
+	sh -n install.sh
+	cd tui && go vet ./...
+
+doctor:
+	python3 core/runner_core.py diagnostics
 
 build-tui:
 	@echo "> Building TUI (Go -> bin/runner-cli)"
@@ -80,16 +88,13 @@ stage-host: build
 # Internal: assemble dist/stage-<PLATFORM>/ and tar it into dist/.
 _stage:
 	@test -n "$(PLATFORM)" || { echo "x _stage requires PLATFORM=os-arch"; exit 1; }
-	@stage="$(DIST_DIR)/stage-$(PLATFORM)/$(TOOL)"; \
+	@set -e; stage="$(DIST_DIR)/stage-$(PLATFORM)/$(TOOL)"; \
 	rm -rf "$(DIST_DIR)/stage-$(PLATFORM)"; \
-	mkdir -p "$$stage/core" "$$stage/lib" "$$stage/docs" "$$stage/mcp" "$$stage/bin"; \
+	mkdir -p "$$stage/core" "$$stage/lib" "$$stage/docs" "$$stage/bin"; \
 	cp -R "$(ROOT)/core/." "$$stage/core/"; \
 	cp -R "$(ROOT)/lib/."  "$$stage/lib/"; \
 	cp -R "$(ROOT)/docs/." "$$stage/docs/"; \
-	cp "$(ROOT)/LICENSE" "$$stage/LICENSE"; \
-	cp -R "$(MCP_DIR)/dist" "$$stage/mcp/dist"; \
-	cp -R "$(MCP_DIR)/node_modules" "$$stage/mcp/node_modules"; \
-	cp "$(MCP_DIR)/package.json" "$$stage/mcp/"; \
+	cp "$(ROOT)/LICENSE" "$(ROOT)/VERSION" "$$stage/"; \
 	cp "$(BIN_DIR)/runner-cli-$(PLATFORM)" "$$stage/bin/runner-cli"; \
 	chmod +x "$$stage/bin/runner-cli" "$$stage/lib/runnerlog" 2>/dev/null || true; \
 	find "$$stage" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; \
@@ -103,16 +108,13 @@ _stage:
 # zipfile (python3 is a runtime requirement anyway), so no zip(1) needed.
 _stage_win:
 	@test -n "$(PLATFORM)" || { echo "x _stage_win requires PLATFORM=windows-arch"; exit 1; }
-	@stage="$(DIST_DIR)/stage-$(PLATFORM)/$(TOOL)"; \
+	@set -e; stage="$(DIST_DIR)/stage-$(PLATFORM)/$(TOOL)"; \
 	rm -rf "$(DIST_DIR)/stage-$(PLATFORM)"; \
-	mkdir -p "$$stage/core" "$$stage/lib" "$$stage/docs" "$$stage/mcp" "$$stage/bin"; \
+	mkdir -p "$$stage/core" "$$stage/lib" "$$stage/docs" "$$stage/bin"; \
 	cp -R "$(ROOT)/core/." "$$stage/core/"; \
 	cp -R "$(ROOT)/lib/."  "$$stage/lib/"; \
 	cp -R "$(ROOT)/docs/." "$$stage/docs/"; \
-	cp "$(ROOT)/LICENSE" "$$stage/LICENSE"; \
-	cp -R "$(MCP_DIR)/dist" "$$stage/mcp/dist"; \
-	cp -R "$(MCP_DIR)/node_modules" "$$stage/mcp/node_modules"; \
-	cp "$(MCP_DIR)/package.json" "$$stage/mcp/"; \
+	cp "$(ROOT)/LICENSE" "$(ROOT)/VERSION" "$$stage/"; \
 	cp "$(BIN_DIR)/runner-cli-$(PLATFORM).exe" "$$stage/bin/runner-cli.exe"; \
 	find "$$stage" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; \
 	mkdir -p "$(DIST_DIR)"; \
@@ -135,7 +137,7 @@ install: stage-host
 # Release (cross-compile everything + publish to GitHub)
 # ---------------------------------------------------------------------------
 
-release: check-deps build-mcp
+release: check-deps check
 	@echo "> Cross-compiling TUI for: $(PLATFORMS)"
 	@mkdir -p "$(BIN_DIR)" "$(DIST_DIR)"
 	@rm -f "$(DIST_DIR)"/*.tar.gz "$(DIST_DIR)"/*.zip "$(DIST_DIR)/SHA256SUMS" 2>/dev/null || true
@@ -166,9 +168,8 @@ release: check-deps build-mcp
 
 check-deps:
 	@command -v go   >/dev/null 2>&1 || { echo "x go is required for release"; exit 1; }
-	@command -v node >/dev/null 2>&1 || { echo "x node is required"; exit 1; }
 	@command -v gh   >/dev/null 2>&1 || { echo "x gh (GitHub CLI) is required for release"; exit 1; }
 
 clean:
-	@rm -rf "$(BIN_DIR)" "$(DIST_DIR)" "$(MCP_DIR)/dist"
+	@rm -rf "$(BIN_DIR)" "$(DIST_DIR)"
 	@echo "+ Cleaned build artifacts"

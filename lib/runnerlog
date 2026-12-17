@@ -20,22 +20,7 @@ import os
 import sys
 from pathlib import Path
 
-# Locate runner_core.py. We're at <install>/lib/runnerlog; core is at
-# <install>/core/runner_core.py.
-HERE = Path(__file__).resolve().parent
-CORE = HERE.parent / "core" / "runner_core.py"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.cli import main
 
-if not CORE.exists():
-    sys.stderr.write(
-        f"runnerlog: cannot find runner_core.py at {CORE}\n"
-        f"          install layout broken; expected runner_core.py one dir up\n"
-    )
-    sys.exit(2)
-
-# Inject core dir into sys.path and dispatch to emit
-sys.path.insert(0, str(CORE.parent))
-from runner_core import main as _core_main
-
-# Forward as: runner emit <verb> <args...>
-forwarded = ["emit"] + sys.argv[1:]
-sys.exit(_core_main(forwarded))
+sys.exit(main(["emit", *sys.argv[1:]]))

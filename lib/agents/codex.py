@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .opencode import (
+from .common import (
     _current_turn_byte_bounds,
     _exe,
     _output_line_count,
@@ -27,14 +27,11 @@ from .opencode import (
     _sh_path,
     _sh_quote,
     _tool_one_liner,
+    turn_view,
 )
+from .common import uuid_session_id as looks_like_session_id
 
 _RENDER_SCRIPT = Path(__file__).resolve().parent / "codex_render.py"
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-    re.IGNORECASE,
-)
-
 MODELS_NOTE = (
     "Authoritative catalog from `codex debug models`; explicit --model "
     "values must match a model slug in the effective Codex catalog."
@@ -43,10 +40,6 @@ MODELS_NOTE = (
 
 def render_script_path() -> Path:
     return _RENDER_SCRIPT
-
-
-def looks_like_session_id(value: str) -> bool:
-    return bool(_UUID_RE.fullmatch(value or ""))
 
 
 def _codex_home() -> Path:
@@ -122,11 +115,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     project_dir = selected_meta.get("cwd")
     if not isinstance(project_dir, str) or not project_dir:
         project_dir = None
-    same_project = bool(
-        caller
-        and project_dir
-        and str(Path(project_dir).resolve()) == caller
-    )
+    same_project = bool(caller and project_dir and str(Path(project_dir).resolve()) == caller)
     return {
         "projectDir": project_dir,
         "sameProject": same_project,
@@ -209,11 +198,7 @@ def build_cmd(
         parts.extend(["resume", _sh_quote(session_id), "-"])
     else:
         parts.append("-")
-    return (
-        " ".join(parts)
-        + f" < {_sh_path(prompt_path)}"
-        + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
-    )
+    return " ".join(parts) + f" < {_sh_path(prompt_path)}" + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
 
 
 def _usage_total(usage: Any) -> int | None:
@@ -222,9 +207,7 @@ def _usage_total(usage: Any) -> int | None:
         return None
     input_tokens = usage.get("input_tokens")
     output_tokens = usage.get("output_tokens")
-    if not isinstance(input_tokens, (int, float)) and not isinstance(
-        output_tokens, (int, float)
-    ):
+    if not isinstance(input_tokens, (int, float)) and not isinstance(output_tokens, (int, float)):
         return None
     return int(input_tokens or 0) + int(output_tokens or 0)
 
@@ -420,12 +403,14 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     )
                     if hard_error:
                         out.append({"kind": "backend_error", "text": raw[:240]})
-                        out.append({
-                            "kind": "backend_event_error",
-                            "errorClass": "BackendStderr",
-                            "errorKind": "backend_error",
-                            "message": raw[:500],
-                        })
+                        out.append(
+                            {
+                                "kind": "backend_event_error",
+                                "errorClass": "BackendStderr",
+                                "errorKind": "backend_error",
+                                "message": raw[:500],
+                            }
+                        )
                     continue
                 kind = event.get("type")
                 if kind == "thread.started":
@@ -458,20 +443,19 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         out.append(tool_event)
                     else:
                         tool_event["name"] = _tool_name(item)
-                        tool_event["description"] = (
-                            _tool_description(item)
-                            or tool_event.get("description")
-                        )
+                        tool_event["description"] = _tool_description(item) or tool_event.get("description")
                         tool_event["status"] = _tool_status(item, completed)
                         output_lines = _tool_output_lines(item)
                         if output_lines is not None:
                             tool_event["outputLines"] = output_lines
                 elif kind == "turn.completed":
-                    out.append({
-                        "kind": "result",
-                        "reason": "completed",
-                        "tokens": _usage_total(event.get("usage")),
-                    })
+                    out.append(
+                        {
+                            "kind": "result",
+                            "reason": "completed",
+                            "tokens": _usage_total(event.get("usage")),
+                        }
+                    )
                 elif kind in ("turn.failed", "error"):
                     out.append(_backend_error(event))
     except OSError:
@@ -486,8 +470,7 @@ def _terminal_result(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def final_reply(rdir: Path) -> dict[str, Any] | None:
-    events = _parse_events(rdir)
+def final_reply(events: list[dict]) -> dict[str, Any] | None:
     result = _terminal_result(events)
     if result is None:
         return None
@@ -496,9 +479,7 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
         if event["kind"] == "text":
             text = event["text"]
     tools = [event for event in events if event["kind"] == "tool"]
-    backend_errors = [
-        event["text"] for event in events if event["kind"] == "backend_error"
-    ]
+    backend_errors = [event["text"] for event in events if event["kind"] == "backend_error"]
     return {
         "text": text,
         "totalToolCalls": len(tools),
@@ -509,11 +490,10 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
 
 
 def live_progress(
-    rdir: Path,
+    events: list[dict],
     *,
     started_at: int | None = None,
 ) -> dict[str, Any]:
-    events = _parse_events(rdir)
     tools = [event for event in events if event["kind"] == "tool"]
     result = _terminal_result(events)
     current = None
@@ -525,9 +505,7 @@ def live_progress(
             "status": latest["status"],
             "startedAtMs": latest.get("startedAtMs"),
         }
-    backend_errors = [
-        event["text"] for event in events if event["kind"] == "backend_error"
-    ]
+    backend_errors = [event["text"] for event in events if event["kind"] == "backend_error"]
     return {
         "currentActivity": current,
         "tokensSoFar": result.get("tokens") if result else None,
@@ -539,8 +517,7 @@ def live_progress(
     }
 
 
-def _interrupted(rdir: Path) -> dict[str, Any] | None:
-    events = _parse_events(rdir)
+def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     if _terminal_result(events) is not None:
         return None
     error = None
@@ -556,38 +533,9 @@ def _interrupted(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def compact_view(
-    rdir: Path,
-    *,
-    terminal: bool,
-    started_at: int | None = None,
-) -> dict[str, Any]:
-    progress = live_progress(rdir, started_at=started_at)
-    common = {
-        "tokensSoFar": progress["tokensSoFar"],
-        "lastReason": progress["lastReason"],
-        "toolCallCount": progress["toolCallCount"],
-        "turnDurationSec": progress["turnDurationSec"],
-    }
-    reply = final_reply(rdir)
-    if reply is not None:
-        return {
-            "finalReply": reply,
-            "progress": None,
-            "interrupted": None,
-            **common,
-        }
-    interrupted = _interrupted(rdir)
-    if interrupted is not None and terminal:
-        return {
-            "finalReply": None,
-            "progress": None,
-            "interrupted": interrupted,
-            **common,
-        }
-    return {
-        "finalReply": None,
-        "progress": progress,
-        "interrupted": None,
-        **common,
-    }
+def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict:
+    events = _parse_events(rdir)
+    progress = live_progress(events, started_at=started_at)
+    reply = final_reply(events)
+    error = _interrupted(events) if terminal and reply is None else None
+    return turn_view(progress, reply, error)

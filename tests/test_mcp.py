@@ -1,0 +1,213 @@
+"""Exercise the actual stdio protocol, detached processes and on-disk run store."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+AGENT = "research_and_code_assistant_agent"
+ROOT = Path(os.environ.get("RUNNER_TEST_ROOT", Path(__file__).resolve().parents[1]))
+
+
+class StdioTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        (self.root / ".git").mkdir()
+        self.env = dict(os.environ, XDG_STATE_HOME=str(self.root / "state"))
+        self.jobs = set()
+        self.connect()
+        self.addCleanup(self.disconnect)
+
+    def connect(self):
+        self.server = subprocess.Popen(
+            [sys.executable, str(ROOT / "core/server.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=self.root,
+            env=self.env,
+        )
+        self.counter = 0
+        data = self.rpc(
+            "initialize",
+            protocolVersion="2025-06-18",
+            clientInfo=dict(name="runner-test", version="1"),
+            capabilities={},
+        )
+        self.assertEqual(data["serverInfo"]["version"], (ROOT / "VERSION").read_text().strip())
+        self.send(dict(method="notifications/initialized"))
+
+    def disconnect(self):
+        for run_id in self.jobs:
+            self.call("runner_kill", runId=run_id, allow_error=True)
+        self.close()
+
+    def close(self):
+        self.server.stdin.close()
+        self.server.wait(timeout=5)
+        self.server.stdout.close()
+
+    def send(self, msg):
+        self.server.stdin.write(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n")
+        self.server.stdin.flush()
+
+    def rpc(self, method, **params):
+        self.counter += 1
+        self.send(dict(id=self.counter, method=method, params=params))
+        reply = json.loads(self.server.stdout.readline())
+        self.assertEqual(reply["id"], self.counter)
+        self.assertNotIn("error", reply)
+        return reply["result"]
+
+    def call(self, tool, allow_error=False, **values):
+        result = self.rpc("tools/call", name=tool, arguments=values)
+        text = result["content"][0]["text"]
+        if not allow_error:
+            self.assertFalse(result["isError"], text)
+        return json.loads(text)
+
+    def test_catalog_and_worker(self):
+        tools = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list")["tools"]}
+        self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
+        self.assertIn("pytest", tools["runner_start"]["properties"]["parser"]["enum"])
+        self.assertIn("Runner", self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"])
+        self.assertEqual(Path(self.call("runner_diagnostics")["root"]), ROOT)
+        self.assertFalse(
+            self.call("runner_start", cmd="echo one && echo two", allow_error=True).get("runId")
+        )
+        data = self.call("runner_start", cmd='echo "hello 🌵"; echo oops >&2; exit 2', noScrub=True)
+        self.assertEqual(data["exitCode"], 2)
+        self.assertIn("🌵", str(data["stdout"]))
+        self.assertIn("oops", str(data["stderr"]))
+        self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
+        self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
+
+    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
+    def test_detach_restart_kill_and_purge(self):
+        data = self.call("runner_start", cmd="echo ready; sleep 60", noScrub=True, blocking=False)
+        rid = data["runId"]
+        self.jobs.add(rid)
+        self.close()
+        self.connect()
+        self.assertEqual(self.call("runner_wait_for", runId=rid, pattern="ready")["outcome"], "matched")
+        self.assertTrue(self.call("runner_purge", runId=rid)["kept"]["active"])
+        restarted = self.call("runner_restart", runId=rid)
+        self.assertTrue(restarted["killedPreviousPid"])
+        self.assertNotEqual(restarted["pid"], data["pid"])
+        self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
+        self.assertEqual(self.call("runner_list")[0]["runId"], rid)
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
+        self.assertFalse(self.call("runner_kill", runId=rid)["killed"])
+        self.jobs.remove(rid)
+        self.assertEqual(self.call("runner_purge", runId=rid)["purged"][0]["runId"], rid)
+
+    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
+    def test_cancel_wait_preserves_service(self):
+        rid = self.call("runner_start", cmd="sleep 60", blocking=False)["runId"]
+        self.jobs.add(rid)
+        self.send(
+            dict(
+                id="wait",
+                method="tools/call",
+                params=dict(name="runner_wait_for", arguments=dict(runId=rid, pattern="absent")),
+            )
+        )
+        self.assertEqual(self.rpc("ping"), {})
+        self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
+        self.send(dict(method="notifications/cancelled", params=dict(requestId="wait")))
+        self.close()
+        self.connect()
+        self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
+
+    def test_marker_sections_and_test_parser(self):
+        command = """printf '%s\\n' '::run:: {"v":"section_start","name":"build"}' '::run:: {"v":"section_end","name":"build","status":"ok"}'"""
+        data = self.call("runner_start", cmd=command)
+        self.assertEqual(data["sectionsDone"], 1, data)
+        self.call("runner_section", runId=data["runId"], name="build")
+        data = self.call("runner_start", cmd="echo 'ok   example/test  0.005s'", parser="go-test")
+        self.assertEqual(data.get("parserUsed"), "go-test", data)
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixtures")
+    def test_every_backend_through_mcp(self):
+        """Fake only the external CLI, exercising command, renderer, store and resume."""
+        self.close()
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+        self.env.pop("RUNNER_MCP_COPILOT_BIN", None)
+        self.env.pop("RUNNER_MCP_CODEX_BIN", None)
+        self.connect()
+        for name in ("opencode", "claude", "codex", "copilot"):
+            with self.subTest(agent=name):
+                sid = "ses_fixture" if name == "opencode" else str(uuid.uuid4())
+                cli = self.root / name
+                cli.write_text(
+                    f"#!{sys.executable}\n"
+                    + f"sid = {sid!r}\n"
+                    + r"""
+import sys, json
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+prompt = next((a for a in args if a.startswith("--prompt=")), "") or sys.stdin.read()
+assert "fixture" in prompt
+def emit(event):
+    print(json.dumps(event))
+reply = "continued" if any(sid in arg for arg in args) else "fresh"
+if name == "opencode":
+    emit(dict(type="step_start", sessionID=sid, part=dict(type="step-start")))
+    emit(dict(type="text", part=dict(type="text", text=reply)))
+    emit(dict(type="step_finish", part=dict(type="step-finish", reason="stop")))
+elif name == "claude":
+    assert "stream-json" in args
+    emit(dict(type="assistant", session_id=sid, message=dict(content=[dict(type="text", text=reply)])))
+    emit(dict(type="result", subtype="success", result=reply, session_id=sid))
+elif name == "codex":
+    emit(dict(type="thread.started", thread_id=sid))
+    emit(dict(type="item.completed", item=dict(type="agent_message", text=reply)))
+    emit(dict(type="turn.completed"))
+else:
+    emit(dict(type="session.start", data=dict(sessionId=sid)))
+    emit(dict(type="assistant.message", data=dict(content=reply)))
+    emit(dict(type="result", exitCode=0, sessionId=sid))
+"""
+                )
+                cli.chmod(0o755)
+                first = self.call(AGENT, agent=name, ask="fixture first", blocking=False)
+                rid = first["runId"]
+                reply = self.call(AGENT, runId=rid)
+                self.assertEqual(reply.get("finalReply", {}).get("text"), "fresh", reply)
+                self.assertEqual(reply["agent"]["backendSessionId"], sid)
+                again = self.call(AGENT, runId=rid, ask="fixture again")
+                self.assertEqual(again.get("finalReply", {}).get("text"), "continued", again)
+                self.assertEqual(again["agent"]["turn"], 2)
+                self.assertEqual(again["agent"]["backendSessionId"], sid)
+                self.assertEqual(
+                    (self.root / ".runner" / rid / "prompts/1.md").read_text(), "fixture first"
+                )
+
+    @unittest.skipUnless(os.getenv("RUNNER_LIVE_COPILOT"), "opt in to two authenticated Copilot prompts")
+    def test_copilot(self):
+        token = str(uuid.uuid4())
+        one = self.call(AGENT, agent="copilot", ask=f"Remember {token}. Reply only READY. No tools.")
+        self.assertEqual(one.get("finalReply", {}).get("text"), "READY", one)
+        rid = one["runId"]
+        self.assertIn("error", self.call("runner_restart", runId=rid, allow_error=True))
+        self.close()
+        self.connect()
+        two = self.call(
+            AGENT, runId=rid, ask="Reply only with the code I gave you in my previous message. No tools."
+        )
+        self.assertEqual(two.get("finalReply", {}).get("text"), token, two)
+        self.assertEqual(two["agent"]["turn"], 2)
+        self.assertEqual(two["agent"]["backendSessionId"], one["agent"]["backendSessionId"])
+        self.assertEqual(two["runId"], rid)
+        print("Copilot recalled random UUID across server restart", rid, two["agent"]["backendSessionId"])
+
+
+if __name__ == "__main__":
+    unittest.main()

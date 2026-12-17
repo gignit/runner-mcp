@@ -33,12 +33,22 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
+from .common import (
+    _current_turn_byte_bounds,
+    _exe,
+    _output_line_count,
+    _python_sh,
+    _sh_path,
+    _sh_quote,
+    _summarize_tool_input,
+    _tool_one_liner,
+    session_matcher,
+    turn_view,
+)
 
 # Resolved at import time. Renderer sits next to this file.
 _RENDER_SCRIPT = Path(__file__).resolve().parent / "opencode_render.py"
@@ -48,10 +58,7 @@ def render_script_path() -> Path:
     return _RENDER_SCRIPT
 
 
-def looks_like_session_id(s: str) -> bool:
-    """opencode session ids look like `ses_...`. Shape check only -- use
-    find_session() to verify existence and learn the owning directory."""
-    return bool(s) and s.startswith("ses_")
+looks_like_session_id = session_matcher(r"ses_[A-Za-z0-9_-]+")
 
 
 # How long a read-only session lookup waits on a database another opencode
@@ -108,14 +115,12 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
             continue
         try:
             conn = sqlite3.connect(
-                f"{db.resolve().as_uri()}?mode=ro", uri=True,
-                timeout=_SESSION_DB_TIMEOUT_SEC)
+                f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=_SESSION_DB_TIMEOUT_SEC
+            )
         except sqlite3.Error:
             continue
         try:
-            row = conn.execute(
-                "SELECT directory FROM session WHERE id = ?", (session_id,)
-            ).fetchone()
+            row = conn.execute("SELECT directory FROM session WHERE id = ?", (session_id,)).fetchone()
         except sqlite3.Error:
             continue
         finally:
@@ -124,10 +129,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
         if row is None:
             continue
         directory = row[0] if isinstance(row[0], str) and row[0] else None
-        same = bool(
-            cwd and directory
-            and str(Path(directory).resolve()) == str(Path(cwd).resolve())
-        )
+        same = bool(cwd and directory and str(Path(directory).resolve()) == str(Path(cwd).resolve()))
         return {"projectDir": directory, "sameProject": same, "database": str(db)}
     if readable:
         return None
@@ -184,10 +186,7 @@ def available_models() -> list[dict[str, Any]]:
         return []
     if proc.returncode != 0:
         return []
-    return [
-        {"model": line.strip()}
-        for line in proc.stdout.splitlines() if line.strip()
-    ]
+    return [{"model": line.strip()} for line in proc.stdout.splitlines() if line.strip()]
 
 
 def validate_model(model: str) -> tuple[bool, list[str]]:
@@ -206,29 +205,6 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     provider = model.split("/", 1)[0]
     valid = list_models(provider)
     return (model in valid, valid)
-
-
-def _current_turn_byte_bounds(rdir: Path, which: str) -> tuple[int, int]:
-    """Look up the current-turn byte range on stdout or stderr.
-
-    Reads meta.json on demand (cheap, JSON of a few hundred bytes) and
-    delegates to lib.agents.turn_bounds. Returns (0, sys.maxsize) when
-    meta is missing or has no agentTurnCursors -- callers then read
-    the full file (legacy / fresh-run safe fallback).
-    """
-    import sys as _sys
-    meta_path = rdir / "meta.json"
-    if not meta_path.exists():
-        return (0, _sys.maxsize)
-    try:
-        with meta_path.open("r", encoding="utf-8") as f:
-            meta = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return (0, _sys.maxsize)
-    # Lazy import to avoid a circular module load -- this file is loaded
-    # by agents/__init__.py at registry build time.
-    from . import turn_bounds  # type: ignore[attr-defined]
-    return turn_bounds(meta, which)
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
@@ -351,7 +327,6 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
     By centralizing parsing here, the JSON event format is interpreted in
     exactly ONE place; the view-builders just walk a clean list.
     """
-    import json as _json_mod  # local re-bind, parser-internal
     out: list[dict[str, Any]] = []
     stderr_path = rdir / "stderr.log"
     if not stderr_path.exists():
@@ -410,12 +385,14 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             reason, kind_hint = "Overloaded", "overloaded_error"
                         else:
                             reason, kind_hint = raw[:120], "backend_error"
-                        out.append({
-                            "kind": "backend_event_error",
-                            "errorClass": "BackendStderr",
-                            "errorKind": kind_hint,
-                            "message": reason,
-                        })
+                        out.append(
+                            {
+                                "kind": "backend_event_error",
+                                "errorClass": "BackendStderr",
+                                "errorKind": kind_hint,
+                                "message": reason,
+                            }
+                        )
                         continue
                     if "Error:" in raw or "error:" in raw or "message:" in raw:
                         out.append({"kind": "backend_error", "text": raw[:240]})
@@ -431,11 +408,13 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     out.append({"kind": "step_start"})
                 elif kind == "step_finish" or ptype == "step-finish":
                     toks = part.get("tokens") or {}
-                    out.append({
-                        "kind": "step_finish",
-                        "reason": part.get("reason", ""),
-                        "tokens": toks.get("total"),
-                    })
+                    out.append(
+                        {
+                            "kind": "step_finish",
+                            "reason": part.get("reason", ""),
+                            "tokens": toks.get("total"),
+                        }
+                    )
                 elif kind == "text" or ptype == "text":
                     text = (part.get("text") or "").rstrip()
                     if text:
@@ -451,14 +430,16 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         or _summarize_tool_input(part.get("tool") or "", input_obj)
                         or None
                     )
-                    out.append({
-                        "kind": "tool",
-                        "name": part.get("tool") or "?",
-                        "description": description,
-                        "status": state.get("status", "?"),
-                        "outputLines": _output_line_count(state.get("output")),
-                        "startedAtMs": (state.get("time") or {}).get("start"),
-                    })
+                    out.append(
+                        {
+                            "kind": "tool",
+                            "name": part.get("tool") or "?",
+                            "description": description,
+                            "status": state.get("status", "?"),
+                            "outputLines": _output_line_count(state.get("output")),
+                            "startedAtMs": (state.get("time") or {}).get("start"),
+                        }
+                    )
                 elif kind == "error":
                     # opencode emits a structured error event when an LLM
                     # request fails (rate limit, API down, etc.). The
@@ -468,7 +449,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     # trying to figure out why.
                     err = ev.get("error") or {}
                     data = err.get("data") or {}
-                    code = err.get("name") or "?"   # e.g. "APIError"
+                    code = err.get("name") or "?"  # e.g. "APIError"
                     msg = data.get("message") or err.get("message") or ""
                     # Try to narrow the kind via responseBody (anthropic's
                     # rate_limit_error / overloaded_error / etc.) so the
@@ -483,12 +464,14 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             pass
                     if not kind_hint and "rate" in msg.lower():
                         kind_hint = "rate_limit_error"
-                    out.append({
-                        "kind": "backend_event_error",
-                        "errorClass": code,
-                        "errorKind": kind_hint,
-                        "message": msg or code,
-                    })
+                    out.append(
+                        {
+                            "kind": "backend_event_error",
+                            "errorClass": code,
+                            "errorKind": kind_hint,
+                            "message": msg or code,
+                        }
+                    )
     except OSError:
         pass
     return out
@@ -518,19 +501,7 @@ def _terminal_step_bounds(events: list[dict[str, Any]]) -> tuple[int, int] | Non
     return (0, stop_idx)
 
 
-def _tool_one_liner(ev: dict[str, Any]) -> str:
-    """Render a tool event as a single line for recent-tool lists.
-
-    Format: `[tool: NAME] description -> N lines (status)`
-    Mirrors the renderer's pattern so agents see consistent formatting
-    whether they're reading recentToolCalls or grepping stdout.log.
-    """
-    desc_part = f" -- {ev['description']}" if ev.get("description") else ""
-    size_part = f" -> {ev['outputLines']} lines" if ev.get("outputLines") is not None else ""
-    return f"[tool: {ev['name']}]{desc_part}{size_part} ({ev['status']})"
-
-
-def final_reply(rdir: Path) -> dict[str, Any] | None:
+def final_reply(events: list[dict]) -> dict[str, Any] | None:
     """If the turn has completed (reason=stop seen), return the agent's
     final answer in a focused shape. Otherwise None.
 
@@ -547,7 +518,6 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
     small even on marathon turns (5-10 KB) since text is the conclusion,
     not the work. Tool calls collapse to a count + recent tail.
     """
-    events = _parse_events(rdir)
     bounds = _terminal_step_bounds(events)
     if bounds is None:
         return None
@@ -573,7 +543,7 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def live_progress(rdir: Path, *, started_at: int | None = None) -> dict[str, Any]:
+def live_progress(events: list[dict], *, started_at: int | None = None) -> dict[str, Any]:
     """Return a small "what's happening now" view for an in-flight turn.
 
     Shape (any field may be absent when no signal exists):
@@ -590,7 +560,7 @@ def live_progress(rdir: Path, *, started_at: int | None = None) -> dict[str, Any
     Safe to call repeatedly. Reads only; no side effects.
     """
     import time
-    events = _parse_events(rdir)
+
     tool_evs = [ev for ev in events if ev["kind"] == "tool"]
     tokens_so_far: int | None = None
     last_reason: str | None = None
@@ -621,7 +591,7 @@ def live_progress(rdir: Path, *, started_at: int | None = None) -> dict[str, Any
     }
 
 
-def _interrupted(rdir: Path) -> dict[str, Any] | None:
+def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     """Detect a recoverable interruption.
 
     Returns a dict when the most recent NDJSON event is a backend-emitted
@@ -643,7 +613,6 @@ def _interrupted(rdir: Path) -> dict[str, Any] | None:
                                 # ("rate_limit_error", "overloaded_error", ...)
       }
     """
-    events = _parse_events(rdir)
     # If the turn reached a clean stop, any earlier errors don't count
     # as terminal interruption -- the sub-agent recovered.
     if _terminal_step_bounds(events) is not None:
@@ -664,104 +633,9 @@ def _interrupted(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict[str, Any]:
-    """Registry-contract entry point. Returns the right view based on
-    what's actually in the NDJSON -- terminal completion, in-flight
-    progress, or recoverable interruption.
-
-    Returns one of three views (mutually exclusive at top level):
-      {
-        "finalReply":  {...} | None,  # turn completed; reason=stop was emitted
-        "progress":    {...} | None,  # in-flight; no terminal signal yet
-        "interrupted": {...} | None,  # turn ended without reason=stop AND
-                                      # NDJSON has a backend error event
-                                      # (rate limit, API error). Caller
-                                      # should dispatch a 'continue' prompt
-                                      # on the same runId to resume.
-        # Common summary fields lifted regardless of state:
-        "tokensSoFar":     int | None,
-        "lastReason":      str | None,
-        "toolCallCount":   int,
-        "turnDurationSec": int | None,
-      }
-
-    Precedence: finalReply > interrupted > progress. (A turn with both
-    text AND a later error is treated as completed -- text is what the
-    caller wanted.)
-    """
-    pg = live_progress(rdir, started_at=started_at)
-    common = {
-        "tokensSoFar": pg["tokensSoFar"],
-        "lastReason": pg["lastReason"],
-        "toolCallCount": pg["toolCallCount"],
-        "turnDurationSec": pg["turnDurationSec"],
-    }
-    fr = final_reply(rdir)
-    if fr is not None:
-        return {"finalReply": fr, "progress": None, "interrupted": None, **common}
-    interrupted = _interrupted(rdir)
-    if interrupted is not None and terminal:
-        # Only surface "interrupted" when the wrapping process has
-        # actually terminated. Mid-flight error events that the sub-agent
-        # might recover from on its own are left to the progress view.
-        return {"finalReply": None, "progress": None, "interrupted": interrupted, **common}
-    return {"finalReply": None, "progress": pg, "interrupted": None, **common}
-
-
-def _summarize_tool_input(tool_name: str, input_obj: dict[str, Any]) -> str:
-    """Fallback one-liner for tools that didn't carry a description.
-
-    Picks the most informative-looking field for a few well-known tools.
-    Returns "" when nothing useful is available -- caller treats that as
-    "no description".
-    """
-    if not isinstance(input_obj, dict):
-        return ""
-    # Generic preference order: a short identifying field
-    for key in ("selector", "pattern", "command", "filePath", "path", "url"):
-        v = input_obj.get(key)
-        if isinstance(v, str) and v:
-            # Trim long values so the line stays scannable
-            return f"{key}={v[:80]}" if len(v) <= 80 else f"{key}={v[:80]}..."
-    return ""
-
-
-def _output_line_count(output: Any) -> int | None:
-    """Return the number of newline-separated lines in a tool's output.
-
-    Used to tell the caller how much was produced without dumping any of
-    it into the response. None means we can't count (non-string output).
-    """
-    if output is None:
-        return None
-    if isinstance(output, str):
-        if not output:
-            return 0
-        return output.count("\n") + (0 if output.endswith("\n") else 1)
-    return None
-
-
-def _sh_path(p) -> str:
-    """Quote a filesystem path for bash. Forward slashes, so Git Bash on
-    Windows reads C:/... the same as a POSIX path."""
-    return _sh_quote(Path(p).as_posix())
-
-
-def _python_sh() -> str:
-    """The Python that runs the renderers, as a bash word. `python3` on
-    macOS/Linux; on Windows `python3` is often the Store stub, so use the
-    interpreter running runner itself."""
-    if os.name == "nt":
-        return _sh_path(sys.executable)
-    return "python3"
-
-
-def _exe(name: str) -> str:
-    """Resolve a backend CLI for subprocess. On Windows npm installs them as
-    .cmd shims, which CreateProcess only finds by full path."""
-    return shutil.which(name) or name
-
-
-def _sh_quote(s: str) -> str:
-    """Single-quote a string for safe bash inclusion."""
-    return "'" + s.replace("'", "'\\''") + "'"
+def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict:
+    events = _parse_events(rdir)
+    progress = live_progress(events, started_at=started_at)
+    reply = final_reply(events)
+    error = _interrupted(events) if terminal and reply is None else None
+    return turn_view(progress, reply, error)
