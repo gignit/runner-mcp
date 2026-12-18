@@ -32,11 +32,8 @@ var (
 
 var python3Version = regexp.MustCompile(`Python 3\.`)
 
-// pythonCommand returns the argv prefix that runs Python 3 for the core.
-// `python3` on macOS/Linux; on Windows (where python3 is often absent or the
-// Microsoft Store stub): $RUNNER_PYTHON, then the interpreter install.ps1
-// recorded in <install>/python.path, then python3 / python / py -3,
-// whichever really is Python 3. Same order as the MCP server.
+// pythonCommand prefers RUNNER_PYTHON, then the installer's python.path.
+// Fall back to python3 on POSIX. On Windows probe candidates to avoid the Store stub.
 func pythonCommand(corePath string) []string {
 	pythonOnce.Do(func() {
 		if env := strings.TrimSpace(os.Getenv("RUNNER_PYTHON")); env != "" {

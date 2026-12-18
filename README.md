@@ -16,6 +16,10 @@ make doctor
 make install
 ```
 
+Install with a Python interpreter you intend to keep. Runner records its
+absolute path so GUI clients can launch it even with a minimal PATH. If you
+delete that interpreter, rerun the installer with a working Python.
+
 For Windows use PowerShell and `./build.ps1 -Install`. The installer checks
 the package checksum. The default install directory is
 `~/.local/share/runner-mcp`. The installer tests for each CLI on PATH
@@ -257,7 +261,9 @@ Each must be installed and authenticated. Model overrides use each
 backend's own naming (`provider/model` for opencode, an alias/id for
 claude, a slug for codex, a model ID or `auto` for Copilot).
 `listModels: true` reports catalog coverage. For Copilot it lists `auto`,
-and the CLI's `/model` command shows your account's choices. Copilot runs
+and the CLI's `/model` command shows your account's choices. Claude runs
+unattended with `--dangerously-skip-permissions` and can discover the
+MCP servers configured for the CLI. Copilot runs
 with `--allow-all-tools` and resumes the saved session by UUID.
 Sessions started outside runner can be adopted -- opencode `ses_...` ids
 and Claude/Codex/Copilot UUIDs, including from another project (resumed in their

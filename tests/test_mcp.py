@@ -442,6 +442,24 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.assertEqual(section["tool"], "runner_section")
                 self.call(section["tool"], **section["args"])
 
+    def test_tool_input_errors_are_correctable(self):
+        for args in ({}, {"runId": "example", "since": "1"}, {"runId": "example", "since": 1.5}):
+            result = self.rpc("tools/call", name="runner_status", arguments=args)
+            self.assertTrue(result["isError"])
+            self.assertIn("error", json.loads(result["content"][0]["text"]))
+        self.send(dict(id="unknown", method="tools/call", params=dict(name="unknown", arguments={})))
+        self.assertEqual(json.loads(self.server.stdout.readline())["error"]["code"], -32602)
+
+    def test_status_accepts_its_own_cursor(self):
+        cmd = self.script("""print('::run:: {"v":"event","msg":"ready"}')""")
+        start = self.call("runner_start", cmd=cmd)
+        rid = start["runId"]
+        status = self.call("runner_status", runId=rid, since=start["delta"]["cursor"])
+        self.assertEqual(status["delta"]["newEventCount"], 0)
+        replay = self.call("runner_status", runId=rid, since=start["delta"]["since"])
+        self.assertEqual(replay["delta"]["newEventCount"], 1)
+        self.assertEqual(self.call("runner_status", runId=rid, since=1.0)["delta"]["newEventCount"], 0)
+
     def test_marker_sections_and_test_parser(self):
         command = self.script("""print('::run:: {"v":"section_start","name":"build"}')
 print('::run:: {"v":"section_end","name":"build","status":"ok"}')

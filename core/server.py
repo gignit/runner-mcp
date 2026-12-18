@@ -62,7 +62,15 @@ async def dispatch(method, params, cancel):
         return dict(contents=[dict(uri=GUIDE["uri"], mimeType=GUIDE["mimeType"], text=text)])
     if method == "tools/call":
         name = params["name"]
-        failed, text = await execute(arguments(name, params.get("arguments", {})), cancel)
+        if name not in CATALOG:
+            raise ValueError(f"Unknown tool: {name}")
+        try:
+            argv = arguments(name, params.get("arguments", {}))
+        except ValueError as exc:
+            # Let the caller correct a known tool's inputs without a transport error.
+            failed, text = True, json.dumps({"error": str(exc)})
+        else:
+            failed, text = await execute(argv, cancel)
         content = [dict(type="text", text=text)]
         if not failed and name in REMIND:
             content.append(

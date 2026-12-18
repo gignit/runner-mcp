@@ -107,3 +107,41 @@ turn matches neither result filter.
 - A native Windows host is still needed to verify user PATH registration,
   Git Bash and PowerShell launch, breakaway and WMI under a restrictive host
   job, and Go 1.27 cleanup. Windows ARM64 was cross-built only.
+
+## 1.0.4 comparative review with Claude
+
+The baseline was the original working tree including Copilot and NXGen
+1.0.3 at `8fd98e8`. Claude reviewed both in a Runner conversation and
+revisited its findings on a second turn. The following decisions reflect
+direct checks alongside that review.
+
+- **Cursor round trip.** The original Node bridge converted a string cursor
+  to a CLI argument. The stricter 1.0.3 bridge rejected its own output as
+  `since`. Both `delta.cursor` and `delta.since` now use JSON integers.
+  Readers, storage and replay rules are unchanged.
+- **Recoverable errors.** A known tool returns `isError` for invalid input,
+  consistent with [MCP tool error handling](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#error-handling).
+  Unknown tools still return JSON-RPC errors. Whole numbers such as `1.0`
+  are valid integers. Strings and fractional values fail integer validation.
+- **Steering.** A new ask still interrupts the previous turn. A waiter for
+  the earlier generation gets the exact ID to query instead of receiving a
+  different turn's answer. This also applies when a service restarts.
+  During initial launch the guard prevents two commands from starting.
+  Cancellation during dispatch passed a real SQLite contention test.
+  A hard crash before acknowledgement could still leave a starting record.
+  No elapsed-time rule was added to declare a slow launch dead.
+- **Claude integration.** The original SDK and native CLI both reported
+  `bypassPermissions`, consistent with the unattended design in `33a5a71`.
+  In a same-directory trial the SDK listed local servers as pending at init.
+  The CLI already showed connections, including two cloud connectors.
+  Both sessions discovered Runner via ToolSearch. Initial tool counts do
+  not establish a change in effective access or prompt size. No settings
+  were changed. The default system prompts were not compared.
+- **TUI.** All seven command actions remain. The separate status cursor,
+  wait cancellation, explicit kill during waits and turn-aware grep improve
+  concurrent use. The seven-action integration test exercises the Python
+  boundary. No new TUI actions or MCP tools were needed.
+- **Installation.** The original bridge searched PATH at launch and offered
+  `RUNNER_MCP_HOME` and `RUNNER_MCP_DEBUG`. The new server runs from its
+  registered path and uses its own interpreter. This supports GUI clients
+  with sparse environments. The old JSONL dispatch trace is absent.

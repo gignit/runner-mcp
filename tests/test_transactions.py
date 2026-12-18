@@ -179,6 +179,17 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
             self.assertEqual(cli.main([*args, "--cwd", str(self.home)]), 0)
         return json.loads(out.getvalue())
 
+    def test_steering_during_wait_points_to_current_run(self):
+        def replace_run(_):
+            storage._atomic_write_json(self.meta, dict(self.before, generation="B"))
+
+        with (
+            patch.object(lifecycle, "run_alive", return_value=True),
+            patch.object(polling, "wait_interval", side_effect=replace_run),
+            self.assertRaisesRegex(RuntimeError, "runner_status.*" + self.rid),
+        ):
+            polling.snapshot(self.path, True)
+
     def test_reversed_poll_order_and_independent_readers(self):
         storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0, pid=0))
         log = self.path / "stdout.log"
@@ -192,7 +203,7 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
 
         self.assertEqual(read("A")["newEventCount"], 2)
         with patch.object(polling, "snapshot", return_value=old):
-            self.assertEqual(read("A")["cursor"], "2")
+            self.assertEqual(read("A")["cursor"], 2)
         self.assertEqual(read("A")["newEventCount"], 0)
         self.assertEqual(read("B")["newEventCount"], 2)
         self.assertEqual(read("A", "--since", "0")["newEventCount"], 2)

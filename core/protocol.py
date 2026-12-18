@@ -41,8 +41,8 @@ CATALOG = {name: describe(name) for name in HELP}
 
 
 def arguments(name, values):
-    if name not in CATALOG or not isinstance(values, dict):
-        raise ValueError("Unknown tool or invalid arguments")
+    if not isinstance(values, dict):
+        raise ValueError("Expected an object of tool arguments")
     tool, command, options = CATALOG[name]
     schema = tool["inputSchema"]
     missing = set(schema["required"]) - values.keys()
@@ -51,6 +51,9 @@ def arguments(name, values):
     args = [command]
     for key, value in values.items():
         field = schema["properties"].get(key)
+        # JSON Schema integers include numbers such as 1.0.
+        if field and field["type"] == "integer" and isinstance(value, float) and value.is_integer():
+            value = int(value)
         if not field or type(value) is not {"integer": int, "string": str, "boolean": bool}[field["type"]]:
             raise ValueError(f"Unknown field or wrong type: {key}")
         if key in schema["required"] and value == "":

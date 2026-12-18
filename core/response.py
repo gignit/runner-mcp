@@ -767,8 +767,8 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
         delta_events.append(entry)
 
     return recently_changed, {
-        "cursor": str(new_cursor_line),
-        "since": str(cursor_line),
+        "cursor": new_cursor_line,
+        "since": cursor_line,
         "newEvents": delta_events,
         "newEventCount": len(delta_events),
         **(

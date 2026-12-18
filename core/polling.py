@@ -80,6 +80,13 @@ def _next_poll_interval(elapsed_sec: float) -> float:
     return 15.0
 
 
+def _replaced(rdir: Path) -> RuntimeError:
+    return RuntimeError(
+        "A restart or new turn replaced the run being polled. "
+        f"Call runner_status with runId {rdir.name} to inspect the current run."
+    )
+
+
 def snapshot(rdir: Path, wait: bool):
     """Wait on lifecycle signals. Parse command output only for the returned snapshot."""
     start = time.monotonic()
@@ -91,7 +98,7 @@ def snapshot(rdir: Path, wait: bool):
         if not meta:
             raise ValueError("Run no longer available")
         if generation is not None and meta["generation"] != generation:
-            raise RuntimeError("Run replaced while waiting")
+            raise _replaced(rdir)
         generation = meta["generation"]
         synth = synthesize_run_state(meta, [])
         if meta.get("agentRuntime"):
@@ -119,7 +126,7 @@ def snapshot(rdir: Path, wait: bool):
         # its final result while we parsed. Read the finished logs once if so.
         latest = _read_json(rdir / FILE_META)
         if not latest or latest["generation"] != generation:
-            raise RuntimeError("Run replaced during poll")
+            raise _replaced(rdir)
         if latest["state"] != "exited":
             return meta, events, sections, synth, turn
         meta = latest
@@ -224,7 +231,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     agent_id = _agent_id_from_args(args.agent)
     with run_lock(rdir):
         if (_read_json(rdir / FILE_META) or {}).get("generation") != meta.get("generation"):
-            raise RuntimeError("Run changed during poll")
+            raise _replaced(rdir)
         tracker = _load_tracker(rdir)
         agent_state = tracker["agents"].get(
             agent_id,
