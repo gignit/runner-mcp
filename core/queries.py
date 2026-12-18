@@ -202,12 +202,19 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
                         raw = f.readline(st.st_size - offset)
                         if not raw:
                             break
-                        line = _read_log_line(raw.decode("utf-8", errors="replace"))
-                        if rx.search(line):
-                            return {"stream": stream_name, "lineNo": number + 1, "line": line}
-                        if not raw.endswith(b"\n"):
+                        # Match the universal newlines used by grep. A PTY
+                        # may emit multiple CR progress lines before one LF.
+                        pieces = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+                        complete = raw.endswith(b"\n")
+                        if pieces[-1] == b"":
+                            pieces.pop()
+                        for index, piece in enumerate(pieces):
+                            line = _read_log_line(piece.decode("utf-8", errors="replace"))
+                            if rx.search(line):
+                                return {"stream": stream_name, "lineNo": number + index + 1, "line": line}
+                        if not complete:
                             break  # rescan this incomplete line on the next pass
-                        number += 1
+                        number += len(pieces)
                         offset = f.tell()
                     positions[path] = st.st_ino, offset, number
             except OSError:

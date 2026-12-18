@@ -29,6 +29,10 @@ func (r runnerClient) runAction(scopeDir string, action appAction, selected *run
 	}
 	stdout, err := r.execJSON(args...)
 	if err != nil {
+		// Purge reports partial success on stdout even when a deletion fails.
+		if action.Command == "purge" && json.Valid(stdout) {
+			return prettyJSON(stdout), "", "", nil, fmt.Errorf("Purge incomplete. See errors in the report.")
+		}
 		return "", "", "", nil, err
 	}
 	runID := extractRunID(stdout)
@@ -55,6 +59,9 @@ func (r runnerClient) runAction(scopeDir string, action appAction, selected *run
 }
 
 func buildActionArgs(scopeDir string, action appAction, selected *runSummary, values map[string]string) ([]string, string, error) {
+	if action.NeedsSelection && selected == nil {
+		return nil, "", fmt.Errorf("%s needs a selected run", action.Name)
+	}
 	switch action.Command {
 	case "grep":
 		args := []string{"grep", "--run-id", selected.RunID, "--pattern", values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}
@@ -70,12 +77,17 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		if values["ignoreCase"] == "true" {
 			args = append(args, "--ignore-case")
 		}
+		if values["allTurns"] == "true" {
+			args = append(args, "--all-turns")
+		}
 		return args, "grep completed.", nil
 	case "status":
 		args := []string{"status", "--run-id", selected.RunID, "--cwd", scopeDir, "--no-wait", "--pretty"}
 		if values["wait"] == "true" {
 			args = []string{"status", "--run-id", selected.RunID, "--cwd", scopeDir, "--wait", "--pretty"}
 		}
+		// A human inspection must not consume the MCP default reader's events.
+		args = append(args, "--agent", "runner-cli")
 		if values["grep"] != "" {
 			args = append(args, "--grep", values["grep"], "--grep-stream", valueOr(values, "grepStream", "both"))
 		}
@@ -101,6 +113,9 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		}
 		return args, fmt.Sprintf("started %q", values["cmd"]), nil
 	case "restart":
+		if selected.Agent.Runtime != "" {
+			return nil, "", fmt.Errorf("Continue %s with runId and ask in the agent tool. Restart is for commands.", selected.Agent.Runtime)
+		}
 		return []string{"restart", "--run-id", selected.RunID, "--cwd", scopeDir}, "selected run restarted.", nil
 	case "kill":
 		return []string{"kill", "--run-id", selected.RunID, "--cwd", scopeDir}, "selected run killed.", nil
@@ -141,6 +156,9 @@ func parseGrepFilter(raw []byte) (*grepFilter, error) {
 	if err := json.Unmarshal(raw, &response); err != nil {
 		return nil, fmt.Errorf("failed to parse grep response: %w", err)
 	}
+	if response.Error != "" {
+		return nil, fmt.Errorf("grep: %s", response.Error)
+	}
 	stdoutLines := []string{}
 	stderrLines := []string{}
 	stdoutMatches := 0
@@ -178,6 +196,9 @@ func parseGrepFilter(raw []byte) (*grepFilter, error) {
 
 func renderGrepMatch(match grepMatch) []string {
 	lines := []string{}
+	if match.Turn > 0 {
+		lines = append(lines, fmt.Sprintf("Turn %d", match.Turn))
+	}
 	for i, line := range match.Context.Before {
 		lineNo := match.LineNo - len(match.Context.Before) + i
 		if lineNo < 1 {
@@ -194,7 +215,7 @@ func renderGrepMatch(match grepMatch) []string {
 }
 
 func (r runnerClient) execJSON(args ...string) ([]byte, error) {
-	cmd := coreCommand(r.corePath, args...)
+	cmd := coreCommand(r.waitCtx, r.corePath, args...)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -207,7 +228,7 @@ func (r runnerClient) execJSON(args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("runner %s failed: %s", strings.Join(args, " "), msg)
+		return stdout.Bytes(), fmt.Errorf("runner %s failed: %s", strings.Join(args, " "), msg)
 	}
 	return stdout.Bytes(), nil
 }

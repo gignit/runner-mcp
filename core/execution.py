@@ -23,6 +23,7 @@ from .settings import (
     FILE_STDERR,
     FILE_STDOUT,
     FILE_TRACKER,
+    IS_WINDOWS,
 )
 from .storage import (
     _atomic_write_json,
@@ -154,6 +155,18 @@ def cmd_start(args: argparse.Namespace) -> int:
     return _block_until_terminal(rdir, start_payload, args.pretty if hasattr(args, "pretty") else False)
 
 
+def _remove_for_restart(path):
+    """Allow transient Windows sharing violations during TUI log refresh."""
+    for attempt in range(25):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if not IS_WINDOWS or attempt == 24:
+                raise
+            time.sleep(0.02)
+
+
 def cmd_restart(args: argparse.Namespace) -> int:
     """Restart an existing run: kill the current process group, wipe state,
     and re-spawn the same cmd/cwd/name under the same runId.
@@ -183,8 +196,12 @@ def cmd_restart(args: argparse.Namespace) -> int:
         killed = stop_process(meta)
         if not killed and meta.get("state") != "exited" and run_alive(meta):
             raise RuntimeError("Previous run is still finalizing")
+        if killed:
+            now = int(time.time())
+            meta.update(state="exited", exitCode=-9, result="failed", endedAt=now, killedAt=now)
+            _atomic_write_json(rdir / FILE_META, meta)
         for filename in (FILE_STDOUT, FILE_STDERR, FILE_TRACKER, FILE_PID, FILE_LIST_CACHE):
-            (rdir / filename).unlink(missing_ok=True)
+            _remove_for_restart(rdir / filename)
 
         # Reset meta but preserve identity + restart history
         restart_count = int(meta.get("restartCount", 0)) + 1

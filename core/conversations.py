@@ -13,7 +13,7 @@ from .commands import _next_unique_name
 from .lifecycle import stop_process
 from .logs import _count_lines
 from .polling import _block_until_terminal
-from .session import _maybe_capture_agent_session
+from .session import _maybe_capture_agent_session, extract_session_id
 from .settings import (
     _AGENTS_DIR,
     FILE_META,
@@ -437,8 +437,6 @@ def cmd_agent(args: argparse.Namespace) -> int:
         name = meta.get("name") or f"{runtime_name}-agent"
         if not meta.get("agentRuntime"):
             raise ValueError("This run is not an agent conversation")
-        if not backend_session_id:
-            raise RuntimeError("No resumable backend session yet")
     with run_lock(rdir):
         if meta:
             current = _read_json(rdir / FILE_META)
@@ -447,6 +445,11 @@ def cmd_agent(args: argparse.Namespace) -> int:
             # A new ask is an explicit steering request, even mid-turn.
             # Polling alone must leave completed backends free to shut down.
             stop_process(current)
+            # A provider can announce the session while we are stopping it.
+            # Prefer that ID. An explicit redirect must still work before
+            # the first event, but we cannot promise memory in that case.
+            if not backend_session_id:
+                backend_session_id = current.get("agentSessionId") or extract_session_id(runtime, rdir)
             # Archive before replacement. A failed copy must leave the old prompt intact.
             prompts = rdir / "prompts"
             prompts.mkdir(exist_ok=True)
@@ -461,8 +464,11 @@ def cmd_agent(args: argparse.Namespace) -> int:
         # prompt.md is always the caller's exact ask (what the TUI and the
         # prompts/<turn>.md archive show); the backend may receive a framed
         # copy instead.
+        context_reset = turn_count > 1 and not backend_session_id
         try:
-            backend_prompt_path = _write_turn_prompts(rdir, args.ask, turn_count, agents)
+            backend_prompt_path = _write_turn_prompts(
+                rdir, args.ask, 1 if context_reset else turn_count, agents
+            )
         except OSError as e:
             print(json.dumps({"error": f"failed to write prompt.md: {e}"}), file=sys.stderr)
             return 1
@@ -530,6 +536,10 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "agentTurnCount": turn_count,
             "agentTurnCursors": turn_cursors,
         }
+        if context_reset:
+            new_meta["agentContextReset"] = (
+                "Prior turn returned no session ID. Started fresh without provider memory."
+            )
         _atomic_write_json(rdir / FILE_META, new_meta)
 
     pid = _spawn_into(rdir, cmd_to_run, new_meta["cwd"], name, run_id)
@@ -558,6 +568,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
         },
     }
 
+    if context_reset:
+        start_payload["agent"]["contextReset"] = new_meta["agentContextReset"]
     if not getattr(args, "blocking", True):
         # Fire-and-forget: return immediately with the runId so the
         # caller can poll later (or dispatch other work in parallel).

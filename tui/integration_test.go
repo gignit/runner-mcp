@@ -1,0 +1,208 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// Invoke every action through the real Go -> Python boundary, always inside
+// an isolated project. RUNNER_TEST_ROOT also exercises the staged install.
+func TestRunnerClientIntegration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX service fixture")
+	}
+	root := os.Getenv("RUNNER_TEST_ROOT")
+	if root == "" {
+		root = ".."
+	}
+	core, err := filepath.Abs(filepath.Join(root, "core", "runner_core.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", dir)
+	r := runnerClient{corePath: core}
+	actions := map[string]appAction{}
+	for _, a := range buildActions() {
+		actions[a.Command] = a
+	}
+	if len(actions) != 7 {
+		t.Fatalf("check coverage of %d actions", len(actions))
+	}
+	var job runSummary
+	do := func(name string, args map[string]string) (string, *grepFilter) {
+		t.Helper()
+		raw, id, _, filter, err := r.runAction(dir, actions[name], &job, args)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if id != "" {
+			if job.RunID != "" && id != job.RunID {
+				t.Fatal("run identity changed")
+			}
+			job.RunID = id
+		}
+		return raw, filter
+	}
+	script := "echo '::run:: {\"v\":\"event\",\"msg\":\"fresh\"}'\necho 'READY http://localhost:8123'\necho warning >&2\nsleep 30\n"
+	if err := os.WriteFile("job.sh", []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	do("start", map[string]string{"cmd": "bash job.sh", "name": "fixture", "description": "TUI integration"})
+	defer func() {
+		if job.RunID != "" {
+			_, _, _, _, _ = r.runAction(dir, actions["kill"], &job, nil)
+		}
+	}()
+	raw, _ := do("wait-for", map[string]string{"pattern": "warning", "stream": "stderr"})
+	if !strings.Contains(raw, "matched") {
+		t.Fatal(raw)
+	}
+	jobs, err := r.list(dir)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	oldID := job.RunID
+	job = jobs[0]
+	if job.RunID != oldID || job.State != "running" || job.Description != "TUI integration" || len(job.Endpoints) == 0 || readInputContent(job.RunRoot) != "bash job.sh" {
+		t.Fatalf("bad list: %+v", job)
+	}
+	logs := loadLogsCmd(job.RunID, job.RunRoot)().(logsMsg)
+	if !strings.Contains(logs.stdout, "READY") || !strings.Contains(logs.stderr, "warning") {
+		t.Fatal(logs)
+	}
+	_, filter := do("grep", map[string]string{"pattern": "ready|warning", "ignoreCase": "true", "before": "1"})
+	if filter.stdoutMatches != 1 || filter.stderrMatches != 1 || !strings.Contains(filter.stdout, "fresh") {
+		t.Fatal(filter)
+	}
+	raw, _ = do("status", map[string]string{"grep": "warning"})
+	if !strings.Contains(raw, "warning") {
+		t.Fatal(raw)
+	}
+	// The default MCP reader still receives the event after human inspection.
+	b, err := r.execJSON("status", "--run-id", job.RunID, "--no-wait")
+	var s struct{ Delta struct{ NewEventCount int } }
+	if err != nil || json.Unmarshal(b, &s) != nil || s.Delta.NewEventCount != 1 {
+		t.Fatal(err, string(b))
+	}
+	raw, _ = do("restart", nil)
+	if !strings.Contains(raw, "killedPreviousPid") {
+		t.Fatal(raw)
+	}
+	do("wait-for", map[string]string{"pattern": "READY"})
+	jobs, err = r.list(dir)
+	if err != nil || len(jobs) != 1 || jobs[0].RestartCount != 1 || jobs[0].PID == job.PID {
+		t.Fatal(jobs, err)
+	}
+	do("kill", nil)
+	_, _, msg, _, err := r.runAction(dir, actions["kill"], &job, nil)
+	if err != nil || !strings.Contains(msg, "No process stopped") {
+		t.Fatal(msg, err)
+	}
+	do("purge", map[string]string{"mode": "run-id", "value": job.RunID})
+	job.RunID = ""
+	if jobs, err := r.list(dir); err != nil || len(jobs) != 0 {
+		t.Fatal(jobs, err)
+	}
+}
+
+func TestAgentActionsAndInput(t *testing.T) {
+	job := &runSummary{RunID: "example", Agent: runAgent{Runtime: "copilot", Turn: 2}}
+	if _, _, err := buildActionArgs(".", appAction{Command: "restart"}, job, nil); err == nil {
+		t.Fatal("agent restart offered")
+	}
+	args, _, err := buildActionArgs(".", appAction{Command: "grep"}, job, map[string]string{"allTurns": "true", "pattern": "reply"})
+	if err != nil || !strings.Contains(strings.Join(args, " "), "--all-turns") {
+		t.Fatal(args, err)
+	}
+	if _, err := parseGrepFilter([]byte(`{"error":"invalid regex"}`)); err == nil {
+		t.Fatal("invalid grep suppressed")
+	}
+	m := newModel(".", "")
+	m.beginCommand(m.actions[0])
+	for _, ch := range "jk" {
+		updated, _ := m.handleCommandKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{ch}})
+		m = updated.(model)
+	}
+	if m.commandValues()["pattern"] != "jk" {
+		t.Fatal("navigation keys consumed form text")
+	}
+}
+
+func TestWaitCancelAndKill(t *testing.T) {
+	m := newModel(".", "")
+	m.jobs = []runSummary{{RunID: "example", State: "running"}}
+	m.selectedIdx = 0
+	for i, a := range m.actions {
+		if a.Command == "wait-for" {
+			m.actionIdx = i
+		}
+	}
+	m.openAction()
+	m.fields[0].input.SetValue("ready")
+	m.submitAction()
+	if m.cancelWait == nil {
+		t.Fatal("no wait handle")
+	}
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	m = updated.(model)
+	if m.busy || m.cancelWait != nil {
+		t.Fatal("Esc did not release wait")
+	}
+	m.openAction()
+	m.fields[0].input.SetValue("ready")
+	m.submitAction()
+	for i, a := range m.actions {
+		if a.Command == "kill" {
+			m.actionIdx = i
+		}
+	}
+	cmd := m.openAction()
+	if cmd == nil || m.busyAction != "kill" || m.cancelWait != nil {
+		t.Fatal("Kill is blocked by a pending wait")
+	}
+}
+
+func TestGrepExpiresOnTurnOrRestart(t *testing.T) {
+	a := runSummary{RunID: "example", Agent: runAgent{Runtime: "claude", Turn: 1}}
+	b := a
+	if !sameOutput(&a, &b) {
+		t.Fatal("stable output must retain its filter")
+	}
+	b.Agent.Turn++
+	if sameOutput(&a, &b) {
+		t.Fatal("filter followed the wrong turn")
+	}
+	b = a
+	b.RestartCount++
+	if sameOutput(&a, &b) {
+		t.Fatal("filter survived restart")
+	}
+}
+
+func TestPurgePartialReportOpensModal(t *testing.T) {
+	root := t.TempDir()
+	fixture := filepath.Join(root, "fixture.py")
+	if err := os.WriteFile(fixture, []byte("import sys\nprint('{\"purged\":[{}],\"errors\":[{\"error\":\"locked\"}]}')\nsys.exit(1)\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(root, fixture)
+	m.width, m.height = 120, 36
+	m.layout()
+	msg := actionCmd(m.runner, root, appAction{Command: "purge", Name: "purge"}, nil, nil)()
+	next, _ := m.Update(msg)
+	result := next.(model)
+	if !result.statusErr || !result.modalOpen || !strings.Contains(result.modalVP.View(), "locked") {
+		t.Fatal("missing purge error details", result.statusText)
+	}
+}

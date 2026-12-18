@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,67 @@ HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
 
 
+def missing_script(script):
+    # Relative commands, URLs and templated paths cannot be judged here.
+    if not isinstance(script, str) or any(token in script for token in ("$", "%", "{")):
+        return False
+    path = Path(script)
+    if not path.is_absolute() or path.suffix.lower() not in (".js", ".cjs", ".mjs", ".py"):
+        return False
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def registered_script(text):
+    """Only consider direct launch targets, never arbitrary script options."""
+    for line in text.splitlines():
+        key, _, value = line.strip().partition(":")
+        if key.lower() not in ("args", "command", "runner"):
+            continue
+        try:
+            argv = [arg.strip("\"'") for arg in shlex.split(value, posix=False)]
+        except ValueError:
+            continue
+        if not argv:
+            continue
+        if key.lower() == "args":
+            # Codex prints its args without quoting paths containing spaces.
+            if len(argv) > 1 and any(a.startswith("-") for a in argv):
+                continue
+            script = value.strip().strip("\"'")
+        elif len(argv) == 2 and Path(argv[0]).stem.lower().startswith(("node", "python", "bun")):
+            script = argv[1]
+        elif len(argv) == 1:
+            script = argv[0]
+        else:
+            continue
+        if Path(script).is_absolute() and Path(script).suffix.lower() in (".js", ".cjs", ".mjs", ".py"):
+            return script
+    return ""
+
+
+def clean_claude_projects(data, run, remove):
+    for directory, project in (data.get("projects") or {}).items():
+        entry = (project.get("mcpServers") or {}).get("runner")
+        if not entry or not Path(directory).is_dir():
+            continue
+        args = entry.get("args") or []
+        script = args[-1] if isinstance(args, list) and args else ""
+        duplicate = (
+            script in (PREVIOUS, ENTRY)
+            and len(args) == 1
+            and not entry.get("env")
+            and not set(entry).difference({"type", "command", "args", "env"})
+        )
+        if duplicate or (not remove and missing_script(script)):
+            run("remove", "runner", "-s", "local", cwd=directory)
+
+
 def edit_config(path, key, remove, *, opencode=False):
     if path.is_symlink():
         path = path.resolve()
@@ -24,7 +86,8 @@ def edit_config(path, key, remove, *, opencode=False):
     entry = servers.get("runner", {})
     if entry:
         argv = entry.get("command", []) if opencode else entry.get("args", [])
-        if not isinstance(argv, list) or not argv or argv[-1] not in (PREVIOUS, ENTRY):
+        script = argv[-1] if isinstance(argv, list) and argv else ""
+        if script not in (PREVIOUS, ENTRY) and (remove or not missing_script(script)):
             print(f"Preserved custom registration in {path}")
             return
     if remove:
@@ -54,9 +117,9 @@ def edit_config(path, key, remove, *, opencode=False):
 
 
 def register_cli(name, exe, remove):
-    def run(*args, check=True):
+    def run(*args, check=True, cwd=HOME):
         return subprocess.run(
-            [exe, "mcp", *args], check=check, capture_output=True, text=True, timeout=45, cwd=HOME
+            [exe, "mcp", *args], check=check, capture_output=True, text=True, timeout=45, cwd=cwd
         )
 
     scope = ["-s", "user"] if name == "claude" else []
@@ -79,14 +142,19 @@ def register_cli(name, exe, remove):
         status = run("get", "runner", check=False)
         current = status.stdout if status.returncode == 0 else ""
     if current:
-        if ENTRY in current and not remove:
+        script = current if name == "claude" else registered_script(current)
+        if script == ENTRY and not remove:
+            if name == "claude":
+                clean_claude_projects(data, run, remove)
             print(f"{name}: already registered")
             return
-        if PREVIOUS not in current and ENTRY not in current:
+        if script not in (PREVIOUS, ENTRY) and (remove or not missing_script(script)):
             print(f"{name}: preserved custom registration")
             return
         run("remove", "runner", *scope)
     if remove:
+        if name == "claude":
+            clean_claude_projects(data, run, remove)
         return
 
     def add(command, script):
@@ -102,6 +170,8 @@ def register_cli(name, exe, remove):
         if PREVIOUS in current:
             print(f"{name}: check MCP settings, previous command used {PREVIOUS}", file=sys.stderr)
         raise
+    if name == "claude":
+        clean_claude_projects(data, run, remove)
     print(f"{name}: registered")
 
 

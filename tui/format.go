@@ -20,6 +20,9 @@ func sortJobs(jobs []runSummary) []runSummary {
 // DONE even while its backend process is still running, because the reply is
 // already final.
 func statusBadge(state, result, turnState string) string {
+	if turnState == "failed" || turnState == "interrupted" {
+		return failedBadgeStyle.Render(strings.ToUpper(turnState))
+	}
 	label := strings.ToUpper(state)
 	style := chipStyle
 	switch state {
@@ -44,6 +47,9 @@ func statusBadge(state, result, turnState string) string {
 }
 
 func jobStateToken(state, result, turnState string) string {
+	if turnState == "failed" || turnState == "interrupted" {
+		return "F"
+	}
 	switch state {
 	case "running":
 		if turnState == "complete" {

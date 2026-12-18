@@ -111,6 +111,10 @@ func readRunMeta(runRoot string) *runMeta {
 	return &meta
 }
 
+func sameOutput(a, b *runSummary) bool {
+	return a != nil && b != nil && a.RunID == b.RunID && a.RestartCount == b.RestartCount && a.Agent.Turn == b.Agent.Turn
+}
+
 func (m *model) selectedJob() *runSummary {
 	if m.selectedIdx < 0 || m.selectedIdx >= len(m.jobs) {
 		return nil

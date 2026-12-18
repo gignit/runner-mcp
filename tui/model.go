@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	"time"
 )
 
 type runnerClient struct {
+	waitCtx  context.Context
 	corePath string
 }
 
 type runSummary struct {
+	RestartCount   int      `json:"restartCount"`
 	RunID          string   `json:"runId"`
 	Name           string   `json:"name"`
 	State          string   `json:"state"`
@@ -32,6 +35,11 @@ type runSummary struct {
 // turn's outcome ("running", "complete", "interrupted", "failed"), which can
 // be final while State still says the backend process is running.
 type runAgent struct {
+	Runtime string `json:"runtime"`
+	Turn    int    `json:"turn"`
+	Stalled bool   `json:"stalled"`
+	IdleSec int    `json:"idleSec"`
+
 	TurnState string `json:"turnState"`
 }
 
@@ -102,6 +110,8 @@ type logsMsg struct {
 }
 
 type actionMsg struct {
+	waitCtx    context.Context
+	selected   *runSummary
 	name       string
 	raw        string
 	runID      string
@@ -122,6 +132,8 @@ type grepFilter struct {
 }
 
 type grepResponse struct {
+	Error string `json:"error"`
+
 	Pattern      string      `json:"pattern"`
 	Matches      []grepMatch `json:"matches"`
 	TotalMatches int         `json:"totalMatches"`
@@ -129,6 +141,8 @@ type grepResponse struct {
 }
 
 type grepMatch struct {
+	Turn int `json:"turn"`
+
 	Stream  string `json:"stream"`
 	LineNo  int    `json:"lineNo"`
 	Line    string `json:"line"`
@@ -206,6 +220,7 @@ type model struct {
 	focus       paneFocus
 	busy        bool
 	busyAction  string
+	cancelWait  context.CancelFunc
 
 	statusText string
 	statusErr  bool

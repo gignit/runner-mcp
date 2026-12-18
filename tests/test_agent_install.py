@@ -13,6 +13,46 @@ SCRIPT = Path(__file__).resolve().parents[1] / "core/register.py"
 
 @unittest.skipUnless(os.name == "posix", "POSIX CLI fixtures")
 class InstallerTests(unittest.TestCase):
+    def test_missing_script_repair_and_duplicate_scope(self):
+        from core import register
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            config = home / "editor.json"
+            missing = str(home / "old install" / "index.js")
+            config.write_text(
+                json.dumps(
+                    {"servers": {"runner": {"command": "node", "args": [missing], "env": {"KEEP": "1"}}}}
+                )
+            )
+            register.edit_config(config, "servers", False)
+            entry = json.loads(config.read_text())["servers"]["runner"]
+            self.assertEqual(entry["args"], [register.ENTRY])
+            self.assertEqual(entry["env"], {"KEEP": "1"})
+            self.assertFalse(register.missing_script("relative/server.py"))
+            self.assertFalse(register.missing_script(register.ENTRY))
+            self.assertEqual(register.registered_script("args: " + missing), missing)
+            self.assertEqual(register.registered_script("Command: node /gone/index.js"), "/gone/index.js")
+            self.assertEqual(register.registered_script("Command: https://host/index.js"), "")
+            self.assertEqual(register.registered_script(f'Command: node "{missing}"'), missing)
+            self.assertEqual(register.registered_script("Command: node app.js --config /other.py"), "")
+            actions = []
+
+            def run(*args, cwd):
+                actions.append((args, cwd))
+
+            def local(entry):
+                return {"mcpServers": {"runner": entry}}
+
+            tree = {
+                "projects": {
+                    str(home): local(dict(command="python", args=[register.ENTRY])),
+                    str(home.parent): local(entry),
+                }
+            }
+            register.clean_claude_projects(tree, run, False)
+            self.assertEqual(actions, [(("remove", "runner", "-s", "local"), str(home))])
+
     def test_path_detection_and_custom_configuration(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)

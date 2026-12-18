@@ -1,0 +1,78 @@
+# Runner 1.0.2 feature review
+
+The baseline is the original working tree at `cbf3e3d` **including** the
+local Copilot changes and the corresponding 0.1.0 install. Comparing only
+against the commit would incorrectly count Copilot as a new NXGen feature.
+The Go comparison used parsed declarations to ignore file moves and formatting.
+Before the 1.0.2 edits, 140 of 141 declarations matched. The one changed
+method reported whether a kill succeeded. Most differences were at the
+Python boundary.
+
+## Agent context
+
+| Measurement | Original | 1.0.1 | 1.0.2 |
+|---|---:|---:|---:|
+| MCP tools | 12 | 13 | 12 |
+| Compact tool catalog | 3,076 | 3,265 | 1,623 |
+| Guide on request | 2,660 | 2,714 | 845 |
+| Windows supplement | 1,159 | 1,159 | 250 |
+
+Counts use `o200k_base` over the compact JSON array from `tools/list` and
+the guide text. An MCP client can defer discovery or reformat schemas, so
+these numbers measure payload size, not the actual charge to a conversation.
+The guide is available through both `runner_guide` and `runner://guide`.
+The installation check remains available through `make doctor` or the
+Python CLI's `diagnostics` command. The earlier 1.0.x MCP diagnostics tool
+was removed. All 63 input fields from the original 12 tools retain their
+names, types, required status and sets of allowed values.
+
+## Feature comparison
+
+| Area | Assessment | Behavior and rationale |
+|---|---|---|
+| MCP and CLI | Changed | Python generates MCP inputs from the command definitions. Node and the TypeScript server are gone. Unknown fields, wrong types and invalid choices are rejected at the protocol boundary. The original bridge sometimes coerced or ignored them. |
+| Commands | Same | Blocking by default, nonblocking for services, 540-second wait window, quote-aware local pipe and chain gating, deliberate bypass, project scripts and quoted SSH commands. Execution cwd and run storage scope remain separate. |
+| Logs and helpers | Same | Separate streams, ANSI normalization, sections, metrics, warnings, URLs, port detection, grep context, Bash, Python and CLI instrumentation. Windows retains PowerShell snippets. |
+| Tests | Improved | Go and pytest preserve failure-first summaries, package-only success, incomplete sections, suppressed details, log references and follow-up calls. Explicit pytest selection now works at the CLI boundary. See `57a2a02`, `f1dbbad`, `4f23538`, `903e762` and `33146c7`. |
+| Waiting and disconnect | Improved | The caller can stop waiting without stopping the command. Reconnect and inspect status. A match alone does not establish readiness or success (`6539fd1`). Incremental scanning again recognizes standalone carriage returns like grep. |
+| Process control | Improved | The original POSIX double fork becomes a detached supervisor with two PTYs. Explicit kill targets its verified group, even if the shell exited first. Immediate force termination can discard buffered output. Restart retains run ID and blocking mode. Failed termination prevents replacement. Windows retries transient file sharing errors. |
+| Storage | Intentional break | Project logs remain under `.runner`. A SQLite index and non-Git runs live under XDG state, outside the installation. Generation and absolute-path ownership checks exclude old or relocated run trees. No legacy import. |
+| List, status and purge | Improved | Project-local listing, health and two-stream stalls, generation-aware terminal cache, independent named readers, replay and monotonic cursors. Purge checks for a live supervisor, recognizes dead commands, combines filters and keeps active runs even by explicit ID. Partial deletion and index failures are reported. See `34b1cc2` and `ac51874`. |
+| Agent conversations | Restored | Four CLI backends, OpenCode default, first-message framing, native adoption, original project directory, model persistence, append-only logs, prompt archive, current-turn search and turn outcomes distinct from process exit. A new ask redirects immediately. Before a session ID exists the new turn reports `agent.contextReset`. Generic restart is for commands. See `e60a594`, `61f7a55`, `98ef5ef` and `cbf3e3d`. |
+| Claude | Restored | Native CLI replaces the SDK. A promptless initialization asks for the advisory model list. The executable override, PATH, home fallback, Windows npm launcher lookup and failure propagation are retained. Missing or incompatible CLIs can return an empty catalog. |
+| Install and release | Changed | PATH detection gates CLI clients. Editor profiles use their directories. The shared registrar repairs missing script targets and duplicate uncustomized Claude scopes while retaining custom entries (`33cced7`). Installers verify artifacts and keep application files separate from state. Six release targets remain. Python 3.10+ with SQLite is required. |
+| Windows | Source reviewed | Git Bash, shell overrides, pipes, Job Objects, breakaway and WMI remain (`784f980`). In the last-resort job-bound mode the caller's session can still end the run. Native Windows validation remains outstanding. |
+
+## Terminal interface
+
+| Interaction | Assessment | What to expect |
+|---|---|---|
+| Jobs and navigation | Same | Oldest first, current selection by ID, bottom pinning, auto-selection of new active jobs, keyboard and mouse navigation, scrolling, drag-copy, panel toggles, split resizing and modal navigation. The one-second refresh continues when auto-selection is off. |
+| Logs and input | Same | Current prompt for conversations, command for other jobs. Separate stdout and stderr tails, follow mode and a bounded 2 MiB read per log on refresh (`34b1cc2`). |
+| Header and row state | Improved | Completed turns still show DONE while the backend exits. Interrupted or failed turns show failure. Header includes runtime, turn, stalls and restart count when applicable. |
+| Start and restart | Improved | Start defaults to background. Typed j and k now reach text fields. Restart keeps identity for commands. Agent rows explain how to redirect instead of replaying a provider command. |
+| Status and wait-for | Improved | The TUI has its own event cursor. Esc cancels a pending inspection wait. Kill can interrupt that wait and explicitly stop the selected job. |
+| Grep | Improved | Current turn by default, optional all-turn history with turn labels. Invalid regexes surface as errors. Selection, restart or turn changes invalidate stale filters. |
+| Kill and purge | Improved | Repeated kill reports that nothing stopped. Partial purge reports remain scrollable, including cleanup errors. |
+| Scope | Same | The TUI remains a run monitor with seven actions. Agent dispatch, session adoption, model listing, section drill-down and instrumentation snippets remain available through MCP or the core CLI. |
+
+## Evidence and limits
+
+- Compared 19 stdio responses from the two implementations using the same
+  Go, pytest, warning, endpoint, marker, gate, search and list fixtures.
+  Run identity, timestamps and installation paths vary by construction.
+- `make check` exercises the protocol, lifecycle, registration fixtures and
+  Go client. The Go integration test calls Python for all seven actions,
+  listing and direct log and prompt reads. It uses an isolated temporary
+  project. The existing UI tests cover layout and interaction logic.
+- The terminal smoke test used a macOS pseudo-terminal, captured streams,
+  input panel, auto-selection, grep, status modal, cancel during wait,
+  explicit kill during a second wait and quit. Mouse and
+  clipboard behavior were compared in source, without a physical clipboard test.
+- The native macOS install is the runtime target tested. Linux and Windows
+  amd64 UI cross-builds and PowerShell syntax checks cannot validate native
+  launch behavior. Live Copilot continuation and Claude catalog discovery
+  are separate from the deterministic provider fixtures. No release was published.
+
+Some older commit IDs belong to the pre-flattening history in the original
+checkout and may be absent from a new clone.

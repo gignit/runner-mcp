@@ -157,6 +157,34 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
             storage.update_run(self.path, self.before, state="exited")
         self.assertEqual(json.loads(self.meta.read_text())["state"], "running")
 
+    def test_purge_checks_for_dead_command_and_supervisor_before_filtering(self):
+        storage._atomic_write_json(self.meta, dict(self.before, supervisorPid=1235))
+        with patch.object(lifecycle, "_process_alive", side_effect=[False, True]):
+            self.assertEqual(len(self.command("purge")["kept"]["active"]), 1)
+        with patch.object(lifecycle, "_process_alive", return_value=False):
+            self.assertEqual(self.command("purge", "--result", "failed")["purged"][0]["runId"], self.rid)
+
+    def test_transient_windows_file_lock_on_restart(self):
+        with (
+            patch.object(execution, "IS_WINDOWS", True),
+            patch.object(Path, "unlink", side_effect=[PermissionError(), None]) as delete,
+        ):
+            execution._remove_for_restart(self.path / "stdout.log")
+        self.assertEqual(delete.call_count, 2)
+
+    def test_partial_purge_reports_removed_directory_and_index_error(self):
+        storage._atomic_write_json(self.meta, dict(self.before, state="exited", pid=0))
+        self.args.run_id = None
+        out = io.StringIO()
+        with (
+            patch.object(maintenance, "index", side_effect=sqlite3.OperationalError("locked")),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(maintenance.cmd_purge(self.args), 1)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["purged"][0]["runId"], self.rid)
+        self.assertIn("index cleanup", report["errors"][0]["error"])
+
     def test_purge_reports_deletion_failure(self):
         storage._atomic_write_json(self.meta, dict(self.before, state="exited", pid=0))
         output = io.StringIO()
@@ -180,6 +208,8 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
             maintenance.cmd_purge(self.args)
 
     def test_invalid_arguments_rejected_before_dispatch(self):
+        with self.assertRaises(ValueError):
+            arguments("runner_start", {"cmd": ""})
         for args in ({"unrecognized": True}, {"olderThan": True}, {"result": "pending"}):
             with self.assertRaises(ValueError):
                 arguments("runner_purge", args)

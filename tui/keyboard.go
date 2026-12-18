@@ -101,7 +101,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if m.filterActive && msg.String() == "esc" {
+	if m.filterActive && m.cancelWait == nil && msg.String() == "esc" {
 		m.clearFilter()
 		m.statusErr = false
 		m.statusText = "Grep results cleared."
@@ -158,11 +158,12 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = focusPrompt
 		return m, nil
 	case "enter":
-		if m.busy {
-			return m, nil
-		}
 		return m, m.openAction()
 	case "esc":
+		if m.cancelWait != nil {
+			m.stopWaiting()
+			return m, nil
+		}
 		if m.filterActive {
 			m.clearFilter()
 			m.statusText = "Grep results cleared."
@@ -281,11 +282,15 @@ func (m model) handleCommandKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.submitAction()
 	case "up", "k":
-		m.adjustEnum(-1)
-		return m, nil
+		if m.activeFieldKind() == fieldEnum {
+			m.adjustEnum(-1)
+			return m, nil
+		}
 	case "down", "j":
-		m.adjustEnum(1)
-		return m, nil
+		if m.activeFieldKind() == fieldEnum {
+			m.adjustEnum(1)
+			return m, nil
+		}
 	}
 
 	if m.activeFieldKind() == fieldText {

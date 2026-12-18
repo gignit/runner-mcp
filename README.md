@@ -4,6 +4,8 @@ Runner lets an MCP client launch commands, inspect structured logs, manage
 long-running services and continue conversations with coding agents. Each run
 gets a durable ID. The CLI, MCP client and terminal UI share that run.
 
+See the [feature comparison and verification](PARITY.md) for changes from the original Runner.
+
 ## Build and install
 
 Use Python 3.10+ with SQLite, Go (see `tui/go.mod`) and Make on macOS or Linux.
@@ -19,8 +21,9 @@ the package checksum. The default install directory is
 `~/.local/share/runner-mcp`. The installer tests for each CLI on PATH
 before registering Runner with OpenCode, Claude Code, Codex, GitHub Copilot
 or Grok. Editor registration uses existing profile directories. Restart
-the MCP client and call `runner_diagnostics` to check the loaded version,
-paths and available agents. No Node runtime is required by Runner.
+the MCP client after installing. Run `make doctor` in the checkout to check
+paths and available agents. For the installed build run
+`python3 ~/.local/share/runner-mcp/core/runner_core.py diagnostics`. No Node runtime is required by Runner.
 
 Use `sh install.sh --uninstall` for a preview, then add `--yes` to remove
 the installation. Project logs and state remain on disk.
@@ -73,13 +76,14 @@ runner-cli
 ```
 
 - **Job list** with per-run state (running / exited), result, and age.
-- **Input / Stdout / Stderr panels** showing the command and its full
-  captured output (auto-refreshing for live runs).
+- **Input / Stdout / Stderr panels** show the command or prompt and the
+  live tail of each log (up to 2 MiB per stream).
 - **Actions** on the selected run: `grep`, `status`, `wait-for`, `start`,
   `restart`, `kill`, `purge` just like the agent can do.
 - **Keys:** `1` / `2` / `3` toggle the stdout / stderr / input panels,
-  `Tab` cycles actions, `a` toggles auto-refresh, `Enter` opens the
-  selected action, mouse clicks select.
+  `Tab` cycles actions, `a` toggles auto-selection, `Enter` opens the
+  selected action, mouse clicks select. During Status and Wait-for,
+  `Esc` stops the wait and leaves the job alone. Kill explicitly stops the selected job.
 - **Data Location** stored in the `<git-root>/.runner/` idempotently
   added to `git/info/exclude` to be automatically ignored by git.
 
@@ -217,6 +221,9 @@ research_and_code_assistant_agent { ask: "...", agent: "codex" }
 research_and_code_assistant_agent { ask: "...", agent: "copilot" }
 ```
 
+A new ask redirects the active turn immediately. If the provider has not yet issued a session ID,
+`agent.contextReset` signals a fresh provider conversation under the existing Runner ID.
+
 The sub-agent runs in the **same project** with the same file access, so
 it can read, edit, build, and test alongside you.
 
@@ -265,7 +272,6 @@ these backends in workspaces you trust.**
 
 | Tool | Purpose |
 |------|---------|
-| `runner_diagnostics` | Inspect installation, storage and backend availability. |
 | `runner_guide` | Optional deeper reference. Each other tool's description is self-sufficient; reach for the guide when a response field needs context (e.g. unfamiliar `testSummary`, `suppressedTestEvents`, `warnings`, `stillRunning`). |
 | `runner_helpers` | Paths to the bash/python/CLI helpers + ready-to-paste snippets. Use when WRITING an instrumented script. |
 | `runner_start` | Spawn a command (runs it exactly, never rewritten). `blocking: true` (default) holds until terminal, else returns `stillRunning: true`. `blocking: false` for services. Gates filter pipes + multi-step chains: names the operator and returns the exact per-step split (or the script workflow); `noScrub: true` bypasses. Auto-detects known output formats. |

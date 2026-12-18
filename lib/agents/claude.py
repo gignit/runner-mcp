@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -83,11 +86,68 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     }
 
 
-MODELS_NOTE = "Common aliases. Claude Code also accepts full model IDs."
+MODELS_NOTE = "Advisory Claude Code catalog. Full model IDs are also accepted."
+
+
+def _command() -> list[str]:
+    """Prefer the operator's override, then PATH and the native install."""
+    for candidate in (os.getenv("RUNNER_MCP_CLAUDE_BIN"), "claude", str(Path.home() / ".local/bin/claude")):
+        path = shutil.which(candidate) if candidate else None
+        if not path:
+            continue
+        if os.name == "nt" and path.lower().endswith(".cmd"):
+            # Git Bash cannot execute a Windows npm command shim directly.
+            cli = Path(path).parent / "node_modules/@anthropic-ai/claude-code/cli.js"
+            if cli.is_file():
+                return [shutil.which("node") or "node", str(cli)]
+        return [path]
+    return ["claude"]
 
 
 def available_models() -> list[dict]:
-    return [{"model": name} for name in ("sonnet", "opus", "haiku")]
+    """Initialize a promptless CLI session, the native equivalent of supportedModels()."""
+    request = dict(type="control_request", request_id="models", request=dict(subtype="initialize"))
+    try:
+        proc = subprocess.run(
+            [
+                *_command(),
+                "-p",
+                "--verbose",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--strict-mcp-config",
+            ],
+            input=json.dumps(request) + "\n",
+            capture_output=True,
+            encoding="utf-8",
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in proc.stdout.splitlines():
+        try:
+            message = json.loads(line)
+            response = message["response"]
+            if response["request_id"] != "models":
+                continue
+            models = response["response"]["models"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if isinstance(models, list):
+            return [
+                dict(
+                    model=item["value"],
+                    description=" -- ".join(
+                        value for value in (item.get("displayName"), item.get("description")) if value
+                    ),
+                )
+                for item in models
+                if isinstance(item, dict) and item.get("value")
+            ]
+    return []
 
 
 def validate_model(model: str) -> tuple[bool, list[str]]:
@@ -112,13 +172,18 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    parts = ["claude -p --verbose --output-format stream-json --dangerously-skip-permissions"]
+    renderer = Path(__file__).with_name("claude_render.py")
+    parts = [
+        _python_sh(),
+        _sh_path(renderer),
+        *(_sh_path(arg) for arg in _command()),
+        "-p --verbose --output-format stream-json --dangerously-skip-permissions",
+    ]
     if session_id:
         parts.append("--resume " + _sh_quote(session_id))
     if model:
         parts.append("--model " + _sh_quote(model))
-    renderer = Path(__file__).with_name("claude_render.py")
-    return " ".join(parts) + f" < {_sh_path(prompt_path)} | {_python_sh()} {_sh_path(renderer)}"
+    return " ".join(parts) + f" < {_sh_path(prompt_path)}"
 
 
 def extract(rdir: Path) -> dict[str, Any]:

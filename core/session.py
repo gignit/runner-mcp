@@ -7,6 +7,14 @@ from .settings import _agents_module
 from .storage import update_run
 
 
+def extract_session_id(runtime, rdir: Path) -> str | None:
+    try:
+        return (runtime.extract(rdir) or {}).get("sessionId")
+    except Exception:
+        # A broken plugin must not prevent reading status or stopping a turn.
+        return None
+
+
 def _maybe_capture_agent_session(rdir: Path, meta: dict[str, Any]) -> dict[str, Any]:
     """Lazy extractor for agent-conversation runs.
 
@@ -28,13 +36,7 @@ def _maybe_capture_agent_session(rdir: Path, meta: dict[str, Any]) -> dict[str, 
     runtime = agents.get(runtime_name) if hasattr(agents, "get") else None
     if runtime is None:
         return meta
-    try:
-        info = {} if meta.get("agentSessionId") else runtime.extract(rdir) or {}
-    except Exception:
-        # Extractor failures should never break status. Surface nothing.
-        info = {}
-    # Only the immutable backend ID is conversation-wide.
-    sid = info.get("sessionId")
+    sid = meta.get("agentSessionId") or extract_session_id(runtime, rdir)
     if sid and not meta.get("agentSessionId"):
         meta = update_run(rdir, meta, agentSessionId=sid)
     # Stash the rest under a transient key the response builder can read

@@ -74,9 +74,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.actionIdx = i
 				m.syncPromptMeta()
 				m.focus = focusPrompt
-				if m.busy {
-					return m, nil
-				}
 				return m, m.openAction()
 			}
 		}

@@ -3,11 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 
-from .lifecycle import _process_alive
-from .settings import FILE_META
+from .lifecycle import run_alive
+from .settings import FILE_META, FILE_STDERR, FILE_STDOUT
 from .storage import (
     _read_json,
     _resolve_run_dir,
@@ -39,10 +40,18 @@ def cmd_purge(args: argparse.Namespace) -> int:
             if not owned_run(path, path.name):
                 continue
             meta = _read_json(path / FILE_META)
+            # A reboot or crash may leave running metadata. Check the
+            # supervisor too. Never infer death for an incomplete launch.
+            alive = run_alive(meta)
+            if meta.get("state") == "running" and meta.get("pid") and not alive:
+                last_activity = max(
+                    (path / f).stat().st_mtime
+                    for f in (FILE_META, FILE_STDOUT, FILE_STDERR)
+                    if (path / f).is_file()
+                )
+                meta.update(state="exited", result="failed", endedAt=last_activity)
             item = {"runId": path.name, "name": meta.get("name"), "result": meta.get("result")}
-            if meta.get("state") != "exited" or _process_alive(
-                meta.get("pid") or 0, meta.get("pidCreatedAt")
-            ):
+            if meta.get("state") != "exited" or alive:
                 active.append(dict(item, state=meta.get("state"), pid=meta.get("pid")))
                 continue
             end = meta.get("endedAt") or time.time()
@@ -58,9 +67,12 @@ def cmd_purge(args: argparse.Namespace) -> int:
             except OSError as error:
                 errors.append(dict(item, error=str(error)))
                 continue
-            with index() as db:
-                db.execute("DELETE FROM runs WHERE id=?", (path.name,))
             removed.append(dict(item, freedBytes=size, durationSec=end - (meta.get("startedAt") or end)))
+            try:
+                with index() as db:
+                    db.execute("DELETE FROM runs WHERE id=?", (path.name,))
+            except (OSError, sqlite3.Error) as error:
+                errors.append(dict(item, error=f"Directory removed, index cleanup failed: {error}"))
     print(
         json.dumps(
             dict(

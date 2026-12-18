@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,10 +69,13 @@ func pythonCommand(corePath string) []string {
 }
 
 // coreCommand builds the exec.Cmd that runs `runner_core.py <args>`.
-func coreCommand(corePath string, args ...string) *exec.Cmd {
+func coreCommand(ctx context.Context, corePath string, args ...string) *exec.Cmd {
 	py := pythonCommand(corePath)
 	argv := append(append(append([]string{}, py[1:]...), corePath), args...)
-	cmd := exec.Command(py[0], argv...)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, py[0], argv...)
 	hideWindow(cmd)
 	return cmd
 }

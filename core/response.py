@@ -384,6 +384,8 @@ def _attach_turn(response, meta, terminal, turn):
             "runtime": agent_summary["runtime"],
             "turn": agent_summary.get("turnCount", 1),
         }
+        if meta.get("agentContextReset"):
+            response["agent"]["contextReset"] = meta["agentContextReset"]
         if agent_summary.get("sessionId"):
             response["agent"]["backendSessionId"] = agent_summary["sessionId"]
     # Compact agent-mode view: when a sub-agent backend rendered this run,

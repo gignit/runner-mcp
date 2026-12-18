@@ -1,7 +1,5 @@
 package main
 
-import ()
-
 func buildActions() []appAction {
 	return []appAction{
 		{
@@ -19,6 +17,7 @@ func buildActions() []appAction {
 				textDefaultField("after", "After", false, "0", "lines after each match"),
 				textDefaultField("limit", "Limit", false, "200", "max matches"),
 				enumField("ignoreCase", "Ignore Case", false, "false", "false", "true"),
+				enumField("allTurns", "All agent turns", false, "false", "false", "true"),
 			},
 		},
 		{

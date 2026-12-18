@@ -70,6 +70,15 @@ func (m model) renderHeader() string {
 			boldStyle.Render(trimMiddle(job.Name, 32)),
 			mutedStyle.Render(fmt.Sprintf("started %s ago", humanDuration(int(time.Now().Unix()-job.StartedAt)))),
 		}
+		if job.Agent.Runtime != "" {
+			parts = append(parts, fmt.Sprintf("%s turn %d", job.Agent.Runtime, job.Agent.Turn))
+			if job.Agent.Stalled {
+				parts = append(parts, warningStyle.Render(fmt.Sprintf("stalled %ds", job.Agent.IdleSec)))
+			}
+		}
+		if job.RestartCount > 0 {
+			parts = append(parts, fmt.Sprintf("restarts %d", job.RestartCount))
+		}
 		if job.PID > 0 && job.State != "exited" {
 			parts = append(parts, mutedStyle.Render(fmt.Sprintf("pid %d", job.PID)))
 		}
@@ -304,8 +313,14 @@ func (m model) renderFooter() string {
 	if action.Warning != "" {
 		description = action.Warning + "  " + action.Description
 	}
+	if job := m.selectedJob(); action.Command == "restart" && job != nil && job.Agent.Runtime != "" {
+		description = "Agent conversation. Send runId and ask through the agent tool to redirect or continue."
+	}
 	if m.busy {
 		description = fmt.Sprintf("Running %s…", m.busyAction)
+		if m.cancelWait != nil {
+			description += " Esc stops waiting. Kill stops the selected run."
+		}
 	}
 
 	statusLine := m.statusText

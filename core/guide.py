@@ -11,13 +11,7 @@ from .settings import EVENT_VERBS, IS_WINDOWS, WIRE_PREFIX
 
 
 def cmd_guide(args: argparse.Namespace) -> int:
-    """Return the agent-facing usage guide as text.
-
-    The MCP exposes this as `runner_guide`. Agents should call this FIRST
-    when they're not sure which tool to use; it explains the three core
-    workflows (one-shot tests/builds, long-running services, instrumented
-    scripts) and shows the response shapes they'll see.
-    """
+    """Optional reference shared by runner_guide and runner://guide."""
     install_root = Path(__file__).resolve().parent.parent
     guide_path = install_root / "docs" / "GUIDE.md"
     if not guide_path.exists():

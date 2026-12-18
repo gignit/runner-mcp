@@ -79,7 +79,33 @@ class StdioTests(unittest.TestCase):
         self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
         self.assertIn("pytest", tools["runner_start"]["properties"]["parser"]["enum"])
         self.assertIn("Runner", self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"])
-        self.assertEqual(Path(self.call("runner_diagnostics")["root"]), ROOT)
+        self.assertEqual(self.call("runner_helpers")["guide"], str(ROOT / "docs/GUIDE.md"))
+        self.assertEqual(
+            set(tools),
+            {
+                AGENT,
+                *(
+                    "runner_" + name
+                    for name in (
+                        "start",
+                        "restart",
+                        "status",
+                        "list",
+                        "wait_for",
+                        "grep",
+                        "section",
+                        "kill",
+                        "purge",
+                        "guide",
+                        "helpers",
+                    )
+                ),
+            },
+        )
+        self.assertEqual(
+            self.rpc("tools/call", name="runner_guide", arguments={})["content"][0]["text"],
+            self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"],
+        )
         self.assertFalse(
             self.call("runner_start", cmd="echo one && echo two", allow_error=True).get("runId")
         )
@@ -266,6 +292,114 @@ else:
         self.connect()
         self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
 
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_pre_session_redirect_is_explicitly_fresh(self):
+        self.close()
+        provider = self.root / "early"
+        provider.write_text(
+            f"#!{sys.executable}\n"
+            + r"""
+import sys,json,time
+if any(arg.endswith("hold") for arg in sys.argv):
+    print("waiting for provider",file=sys.stderr,flush=True)
+    time.sleep(20)
+else:
+    assert not any(arg.startswith("--resume=") for arg in sys.argv)
+    print(json.dumps(dict(type="assistant.message",data=dict(content="redirected"))))
+    print(json.dumps(dict(type="result",exitCode=0,sessionId="c3838463-652d-4605-a738-bbe9d039a82c")))
+"""
+        )
+        provider.chmod(0o755)
+        self.env["RUNNER_MCP_COPILOT_BIN"] = str(provider)
+        self.connect()
+        rid = self.call(AGENT, agent="copilot", ask="hold", blocking=False)["runId"]
+        self.jobs.add(rid)
+        self.assertEqual(
+            self.call("runner_wait_for", runId=rid, pattern="waiting for provider")["outcome"], "matched"
+        )
+        reply = self.call(AGENT, runId=rid, ask="change direction")
+        self.assertEqual(reply["runId"], rid)
+        self.assertEqual(reply["finalReply"]["text"], "redirected")
+        self.assertIn("contextReset", reply["agent"])
+        self.assertEqual(reply["agent"]["turn"], 2)
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_claude_catalog_and_nonzero_exit(self):
+        self.close()
+        provider = self.root / "custom claude"
+        provider.write_text(
+            f"#!{sys.executable}\n"
+            + r"""
+import json,sys
+if "--input-format" in sys.argv:
+    msg=json.loads(sys.stdin.readline())
+    assert msg["request"]["subtype"]=="initialize"
+    print(json.dumps(dict(type="control_response",response=dict(request_id=msg["request_id"],response=dict(models=[dict(value="fixture-model",displayName="Fixture")])))))
+else:
+    sys.exit(19)
+"""
+        )
+        provider.chmod(0o755)
+        self.env["RUNNER_MCP_CLAUDE_BIN"] = str(provider)
+        self.connect()
+        catalog = self.call(AGENT, agent="claude", listModels=True)
+        self.assertEqual(catalog["agents"]["claude"]["models"][0]["model"], "fixture-model")
+        data = self.call(AGENT, agent="claude", ask="will fail")
+        rid = data["runId"]
+        for _ in range(30):
+            status = self.call("runner_status", runId=rid, wait=False)
+            if status["state"] == "exited":
+                break
+            time.sleep(0.03)
+        self.assertNotEqual(status["exitCode"], 0)
+        self.assertEqual(status["result"], "interrupted")
+        self.assertTrue(self.call("runner_grep", runId=rid, pattern="runner_error")["matches"])
+        self.assertEqual(self.call("runner_purge", runId=rid, result="failed")["summary"]["purgedCount"], 1)
+
+    @unittest.skipIf(os.name == "nt", "POSIX printf fixture")
+    def test_wait_for_matches_grep_across_carriage_returns(self):
+        rid = self.call("runner_start", cmd=r"printf 'progress\rREADY\n'")["runId"]
+        match = self.call("runner_wait_for", runId=rid, pattern="^READY$")
+        self.assertEqual(match["outcome"], "matched")
+        hit = self.call("runner_grep", runId=rid, pattern="^READY$")["matches"][0]
+        self.assertEqual(match["match"]["lineNo"], hit["lineNo"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX cat fixture")
+    def test_failure_first_go_and_pytest_summaries(self):
+        cases = {
+            "pytest": """============================= test session starts ==============================
+collected 2 items
+
+test_x.py::test_a PASSED [ 50%]
+test_x.py::test_b FAILED [100%]
+
+=================================== FAILURES ===================================
+____________________________________ test_b ____________________________________
+>       assert 2 == 1
+E       assert 2 == 1
+
+test_x.py:5: AssertionError
+=========================== short test summary info ============================
+FAILED test_x.py::test_b - assert 2 == 1
+========================= 1 failed, 1 passed in 0.02s ==========================
+""",
+            "go-test": "=== RUN   TestOops\n    code_test.go:8: missing value\n--- FAIL: TestOops (0.01s)\nFAIL\nFAIL\texample/pkg\t0.012s\nFAIL\n",
+        }
+        for parser, output in cases.items():
+            with self.subTest(parser=parser):
+                (self.root / "fixture.log").write_text(output)
+                data = self.call("runner_start", cmd="cat fixture.log")
+                self.assertEqual(data["parserUsed"], parser)
+                summary = data["testSummary"]
+                self.assertEqual(summary["status"], "failed")
+                self.assertEqual(summary["tests"]["failed"], 1)
+                self.assertEqual(len(summary["failures"]), 1)
+                self.assertTrue(summary["failures"][0]["detail"])
+                self.assertNotIn("warnings", data)
+                section = summary["nextCalls"][0]
+                self.assertEqual(section["tool"], "runner_section")
+                self.call(section["tool"], **section["args"])
+
     def test_marker_sections_and_test_parser(self):
         command = """printf '%s\\n' '::run:: {"v":"section_start","name":"build"}' '::run:: {"v":"section_end","name":"build","status":"ok"}'"""
         data = self.call("runner_start", cmd=command)
@@ -281,6 +415,7 @@ else:
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
         self.env.pop("RUNNER_MCP_COPILOT_BIN", None)
         self.env.pop("RUNNER_MCP_CODEX_BIN", None)
+        self.env.pop("RUNNER_MCP_CLAUDE_BIN", None)
         self.connect()
         for name in ("opencode", "claude", "codex", "copilot"):
             with self.subTest(agent=name):

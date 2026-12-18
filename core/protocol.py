@@ -22,7 +22,9 @@ def describe(name):
         first, *tail = flag[2:].split("-")
         key = first + "".join(word.capitalize() for word in tail)
         kind = "boolean" if action.nargs == 0 else "integer" if action.type is int else "string"
-        field = {"type": kind, "description": hints.get(key, action.help or key)}
+        field = {"type": kind}
+        if key in hints:
+            field["description"] = hints[key]
         if action.choices:
             field["enum"] = list(action.choices)
         if action.required:
@@ -51,6 +53,8 @@ def arguments(name, values):
         field = schema["properties"].get(key)
         if not field or type(value) is not {"integer": int, "string": str, "boolean": bool}[field["type"]]:
             raise ValueError(f"Unknown field or wrong type: {key}")
+        if key in schema["required"] and value == "":
+            raise ValueError(f"{key} is required")
         if "enum" in field and value not in field["enum"]:
             raise ValueError(f"Invalid {key}, expected one of {field['enum']}")
         if key == "listModels":

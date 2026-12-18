@@ -1,14 +1,31 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 )
 
+// Only read-only waits may be cancelled. The command itself belongs to
+// its detached supervisor, and mutating actions must finish dispatching.
+func (m *model) stopWaiting() {
+	m.cancelWait()
+	m.cancelWait = nil
+	m.busy = false
+	m.busyAction = ""
+	m.statusText = "Stopped waiting. The run was left alone."
+}
+
 func (m *model) openAction() tea.Cmd {
 	action := m.actions[m.actionIdx]
+	if m.busy {
+		if m.cancelWait == nil || action.Command != "kill" {
+			return nil
+		}
+		m.stopWaiting()
+	}
 	selected := m.selectedJob()
 
 	if action.NeedsSelection && selected == nil {
@@ -42,7 +59,11 @@ func (m *model) submitAction() tea.Cmd {
 	m.statusErr = false
 	m.statusText = fmt.Sprintf("Running %s…", action.Name)
 	m.commandMode = false
-	return actionCmd(m.runner, m.scopeDir, action, selected, values)
+	client := m.runner
+	if action.Command == "wait-for" || action.Command == "status" {
+		client.waitCtx, m.cancelWait = context.WithCancel(context.Background())
+	}
+	return actionCmd(client, m.scopeDir, action, selected, values)
 }
 
 func (m *model) beginCommand(action appAction) {

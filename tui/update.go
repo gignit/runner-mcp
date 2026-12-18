@@ -92,6 +92,7 @@ func actionCmd(r runnerClient, scopeDir string, action appAction, selected *runS
 	return func() tea.Msg {
 		raw, runID, statusMsg, filter, err := r.runAction(scopeDir, action, selected, values)
 		return actionMsg{
+			waitCtx: r.waitCtx, selected: selected,
 			name:       action.Name,
 			raw:        raw,
 			runID:      runID,
@@ -136,8 +137,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusText = fmt.Sprintf("Loaded %d runner jobs.", len(msg.jobs))
 			m.statusErr = false
 		}
+		previous := m.selectedJob()
 		m.jobs = sortJobs(msg.jobs)
 		m.reconcileSelection()
+		if m.filterActive && !sameOutput(previous, m.selectedJob()) {
+			m.clearFilter()
+		}
 		if m.autoMode && m.selectNewActiveRun() {
 			m.clearFilter()
 			m.stdoutFollow = true
@@ -174,6 +179,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshLogViewports()
 	case actionMsg:
+		if msg.waitCtx != nil && msg.waitCtx.Err() != nil {
+			break
+		}
+		if m.cancelWait != nil {
+			m.cancelWait()
+			m.cancelWait = nil
+		}
 		m.busy = false
 		m.busyAction = ""
 		m.statusErr = msg.err != nil
@@ -185,6 +197,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusText = fmt.Sprintf("%s completed", msg.name)
 		}
 		if msg.filter != nil {
+			if !sameOutput(msg.selected, m.selectedJob()) {
+				m.statusText = "Selection or turn changed. Run grep again."
+				break
+			}
 			m.applyGrepFilter(*msg.filter)
 		} else if msg.raw != "" {
 			m.modalOpen = true
