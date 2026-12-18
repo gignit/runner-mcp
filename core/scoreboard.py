@@ -30,11 +30,11 @@ from .storage import (
 _LIST_CACHE_VERSION = 2
 
 
-def _list_cache_key(d: Path) -> dict[str, Any]:
+def _list_cache_key(d: Path, generation: str) -> dict[str, Any]:
     """Fingerprint of every input cmd_list derives a scoreboard entry from.
     Any append to the logs or rewrite of meta.json changes size/mtime and
     invalidates the cached entry."""
-    key: dict[str, Any] = {"v": _LIST_CACHE_VERSION}
+    key: dict[str, Any] = {"v": _LIST_CACHE_VERSION, "generation": generation}
     for label, name in (("meta", FILE_META), ("stdout", FILE_STDOUT), ("stderr", FILE_STDERR)):
         try:
             st = (d / name).stat()
@@ -44,21 +44,21 @@ def _list_cache_key(d: Path) -> dict[str, Any]:
     return key
 
 
-def _load_list_entry_cache(d: Path) -> dict[str, Any] | None:
+def _load_list_entry_cache(d: Path, key: dict) -> dict[str, Any] | None:
     """Return the cached scoreboard entry for a run, or None when absent or
     stale. Only terminal runs are ever cached (see cmd_list), so a hit means
     the expensive parse/synthesize/extract work can be skipped entirely."""
     cached = _read_json(d / FILE_LIST_CACHE)
-    if not isinstance(cached, dict) or cached.get("key") != _list_cache_key(d):
+    if not isinstance(cached, dict) or cached.get("key") != key:
         return None
     entry = cached.get("entry")
     return entry if isinstance(entry, dict) else None
 
 
-def _save_list_entry_cache(d: Path, entry: dict[str, Any]) -> None:
+def _save_list_entry_cache(d: Path, key: dict, entry: dict[str, Any]) -> None:
     """Best-effort persist; a failed cache write must never break listing."""
     try:
-        _atomic_write_json(d / FILE_LIST_CACHE, {"key": _list_cache_key(d), "entry": entry})
+        _atomic_write_json(d / FILE_LIST_CACHE, {"key": key, "entry": entry})
     except OSError:
         pass
 
@@ -171,7 +171,10 @@ def cmd_list(args: argparse.Namespace) -> int:
         # don't re-parse every old log on every list call. The cache is
         # fingerprinted on meta/stdout/stderr size+mtime, so any change
         # falls through to the full computation below.
-        cached_entry = _load_list_entry_cache(d)
+        # Use the same key for read and write. A delayed write after a
+        # restart must still describe the generation we actually read.
+        key = _list_cache_key(d, meta["generation"])
+        cached_entry = _load_list_entry_cache(d, key) if meta["state"] == "exited" else None
         if cached_entry is not None:
             entry = dict(cached_entry)
             entry["runRoot"] = str(d)
@@ -286,7 +289,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         # Only terminal runs are safe to cache: nothing appends to their
         # logs anymore, so the entry can be reused until the files change.
         if synth["state"] == "exited":
-            _save_list_entry_cache(d, entry)
+            _save_list_entry_cache(d, key, entry)
 
     # Filters
     if args.state:

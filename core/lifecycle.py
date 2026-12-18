@@ -187,9 +187,9 @@ def _run_is_terminal(synth: dict[str, Any], turn: dict[str, Any] | None) -> bool
 def _kill_process_tree(meta: dict[str, Any]) -> bool:
     """SIGKILL the run's process group (POSIX) or terminate its Job Object
     (Windows). Returns True if something was signalled."""
-    pid = meta.get("pid", 0) or 0
     if IS_WINDOWS:
         return _win.kill_tree(meta)
+    pid = meta.get("processGroup") or meta.get("pid") or 0
     try:
         if pid <= 1 or os.getpgid(pid) != pid:
             return False
@@ -205,13 +205,22 @@ def stop_process(meta: dict) -> bool:
         raise RuntimeError("Run is starting. Retry after startup.")
     if meta["state"] == "exited":
         return False
-    pid = meta.get("pid") or 0
-    if not _process_alive(pid, meta.get("pidCreatedAt")):
+    pid, stamp = meta.get("pid") or 0, meta.get("pidCreatedAt")
+    if meta.get("processGroup"):
+        pid, stamp = meta["processGroup"], meta.get("supervisorCreatedAt")
+        if pid != meta.get("supervisorPid"):
+            raise RuntimeError("Process group does not belong to the supervisor")
+    if not _process_alive(pid, stamp):
+        if meta.get("processGroup") and _process_alive(meta.get("pid") or 0, meta.get("pidCreatedAt")):
+            raise RuntimeError("Missing supervisor for live command")
         return False
-    if not meta.get("pidCreatedAt") or not _kill_process_tree(meta):
+    if not stamp or not _kill_process_tree(meta):
         raise RuntimeError("Could not verify or signal the process group")
     for _ in range(80):
-        if not _process_alive(pid, meta.get("pidCreatedAt")):
+        if not _process_alive(pid, stamp) and (
+            not meta.get("processGroup")
+            or not _process_alive(meta.get("pid") or 0, meta.get("pidCreatedAt"))
+        ):
             return True
         time.sleep(0.025)
     raise RuntimeError("Termination was not confirmed. No replacement started.")

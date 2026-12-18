@@ -2,9 +2,11 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -124,6 +126,145 @@ class StdioTests(unittest.TestCase):
         self.close()
         self.connect()
         self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
+
+    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
+    def test_disconnect_while_blocking_does_not_cancel_run(self):
+        self.send(
+            dict(
+                id="launch",
+                method="tools/call",
+                params=dict(name="runner_start", arguments=dict(cmd="sleep 12")),
+            )
+        )
+        for _ in range(50):
+            jobs = self.call("runner_list")
+            if jobs and jobs[0]["state"] == "running":
+                break
+        rid = jobs[0]["runId"]
+        self.jobs.add(rid)
+        self.assertEqual(jobs[0]["state"], "running")
+        self.close()
+        self.connect()
+        self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
+
+    def test_cancel_during_dispatch_preserves_launch(self):
+        # Hold the real index writer between metadata creation and spawn.
+        folder = self.root / "state" / "runner-mcp"
+        folder.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(folder / "runs.sqlite3")
+        try:
+            db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, path TEXT NOT NULL)")
+            db.execute("BEGIN IMMEDIATE")
+            self.send(
+                dict(
+                    id="launch",
+                    method="tools/call",
+                    params=dict(name="runner_start", arguments=dict(cmd="echo launched")),
+                )
+            )
+            for _ in range(200):
+                paths = list((self.root / ".runner").glob("*/meta.json"))
+                if paths:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(len(paths), 1)
+            rid = paths[0].parent.name
+            self.assertEqual(json.loads(paths[0].read_text())["state"], "starting")
+            self.send(dict(method="notifications/cancelled", params=dict(requestId="launch")))
+            self.assertEqual(self.rpc("ping"), {})
+            self.server.stdin.close()
+        finally:
+            db.close()
+        self.close()
+        self.connect()
+        status = self.call("runner_status", runId=rid, wait=False)
+        self.assertNotEqual(status["state"], "starting")
+        self.assertIn("launched", str(self.call("runner_status", runId=rid)["stdout"]))
+
+    @unittest.skipIf(os.name == "nt", "POSIX process groups")
+    def test_explicit_kill_when_shell_exits_first(self):
+        data = self.call("runner_start", cmd="sleep 12 & echo $!", noScrub=True, blocking=False)
+        rid = data["runId"]
+        self.jobs.add(rid)
+        self.call("runner_wait_for", runId=rid, pattern="[0-9]+")
+        log = self.root / ".runner" / rid / "stdout.log"
+        child = int(log.read_text().strip())
+        time.sleep(0.15)
+        os.kill(child, 0)
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
+        self.jobs.remove(rid)
+        self.assertEqual(self.call("runner_status", runId=rid)["state"], "exited")
+        for _ in range(50):
+            stat = subprocess.run(
+                ["ps", "-p", str(child), "-o", "stat="], capture_output=True, text=True
+            ).stdout.strip()
+            if not stat or stat.startswith("Z"):
+                return
+            time.sleep(0.02)
+        self.fail("background child survived explicit kill")
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_steer_active_turn_and_replace_lingering_reply(self):
+        self.close()
+        cli = self.root / "fixture"
+        sid = str(uuid.uuid4())
+        cli.write_text(
+            f"#!{sys.executable}\nsid={sid!r}\n"
+            + r"""
+import sys,json,time
+def emit(event):
+    print(json.dumps(event),flush=True)
+ask=next(arg for arg in sys.argv if arg.startswith('--prompt='))
+emit(dict(type='session.start',data=dict(sessionId=sid)))
+if ask.endswith('initial'):
+    time.sleep(12)
+else:
+    assert '--resume='+sid in sys.argv
+    emit(dict(type='assistant.message',data=dict(content=ask.split('=',1)[1])))
+    emit(dict(type='result',exitCode=0,sessionId=sid))
+    if ask.endswith('redirect'):
+        time.sleep(12)
+"""
+        )
+        cli.chmod(0o755)
+        self.env["RUNNER_MCP_COPILOT_BIN"] = str(cli)
+        self.connect()
+        rid = self.call(AGENT, agent="copilot", ask="initial", blocking=False)["runId"]
+        self.jobs.add(rid)
+        self.call("runner_wait_for", runId=rid, stream="stderr", pattern=sid)
+        self.assertEqual(self.call("runner_status", runId=rid, wait=False)["agent"]["turnState"], "running")
+        second = self.call(AGENT, runId=rid, ask="redirect")
+        self.assertTrue(second["agent"]["processAlive"])
+        self.assertEqual(second["finalReply"]["text"], "redirect")
+        third = self.call(AGENT, runId=rid, ask="finish")
+        self.assertEqual(third["agent"]["backendSessionId"], sid)
+        self.assertEqual(third["agent"]["turn"], 3)
+        self.assertEqual(third["finalReply"]["text"], "finish")
+        prompts = self.root / ".runner" / rid / "prompts"
+        self.assertEqual((prompts / "1.md").read_text(), "initial")
+        self.assertEqual((prompts / "2.md").read_text(), "redirect")
+
+    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
+    def test_disconnect_during_live_log_scan(self):
+        data = self.call(
+            "runner_start",
+            cmd="for i in {1..200}; do seq 1 5000; sleep .02; done; sleep 6",
+            noScrub=True,
+            blocking=False,
+        )
+        rid = data["runId"]
+        self.jobs.add(rid)
+        self.send(
+            dict(
+                id="scan",
+                method="tools/call",
+                params=dict(name="runner_wait_for", arguments=dict(runId=rid, pattern="absent")),
+            )
+        )
+        time.sleep(0.2)
+        self.close()
+        self.connect()
+        self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
 
     def test_marker_sections_and_test_parser(self):
         command = """printf '%s\\n' '::run:: {"v":"section_start","name":"build"}' '::run:: {"v":"section_end","name":"build","status":"ok"}'"""

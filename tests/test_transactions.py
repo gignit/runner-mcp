@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import execution, lifecycle, maintenance, storage
+from core import (
+    cli,
+    execution,
+    lifecycle,
+    maintenance,
+    polling,
+    scoreboard,
+    storage,
+    supervisor,
+)
 from core.protocol import arguments
 from lib import agents
 
@@ -44,6 +54,21 @@ class TransactionTests(unittest.TestCase):
             self.addCleanup(mock.stop)
         self.args = argparse.Namespace(run_id=self.rid, cwd=str(self.home), older_than=0, result=None)
         (self.home / ".git").mkdir()
+
+    @unittest.skipIf(os.name == "nt", "POSIX launch fixture")
+    def test_launch_failure_does_not_leave_starting_metadata(self):
+        for target, error in (
+            ("_index_register", sqlite3.OperationalError("locked")),
+            ("_launch_posix", OSError("spawn failed")),
+        ):
+            with self.subTest(target=target), patch.object(supervisor, target, side_effect=error):
+                storage._atomic_write_json(self.meta, dict(self.before, state="starting", pid=None))
+                with self.assertRaises(type(error)):
+                    supervisor._spawn_into(self.path, "echo ok", str(self.home), "example", self.rid)
+                record = json.loads(self.meta.read_text())
+                self.assertEqual(record["state"], "exited")
+                self.assertEqual(record["result"], "failed")
+                self.assertEqual(record["fatalMsg"], str(error))
 
     def test_failed_signal_does_not_replace_process_or_logs(self):
         log = self.path / "stdout.log"
@@ -87,6 +112,44 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
             self.assertEqual(job.wait(timeout=10), 0)
         latest = json.loads(self.meta.read_text())
         self.assertTrue(all(latest[f"field{i}"] for i in range(10)))
+
+    def command(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main([*args, "--cwd", str(self.home)]), 0)
+        return json.loads(out.getvalue())
+
+    def test_reversed_poll_order_and_independent_readers(self):
+        storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0, pid=0))
+        log = self.path / "stdout.log"
+        line = '::run:: {"v":"event","msg":"step"}\n'
+        log.write_text(line)
+        old = polling.snapshot(self.path, False)
+        log.write_text(line * 2)
+
+        def read(agent, *args):
+            return self.command("status", "--run-id", self.rid, "--agent", agent, *args)["delta"]
+
+        self.assertEqual(read("A")["newEventCount"], 2)
+        with patch.object(polling, "snapshot", return_value=old):
+            self.assertEqual(read("A")["cursor"], "2")
+        self.assertEqual(read("A")["newEventCount"], 0)
+        self.assertEqual(read("B")["newEventCount"], 2)
+        self.assertEqual(read("A", "--since", "0")["newEventCount"], 2)
+
+    def test_late_cache_write_cannot_hide_restart(self):
+        storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0, pid=0))
+        save = scoreboard._save_list_entry_cache
+
+        def replace_before_save(*args):
+            storage._atomic_write_json(
+                self.meta, dict(self.before, generation="B", state="starting", pid=0)
+            )
+            save(*args)
+
+        with patch.object(scoreboard, "_save_list_entry_cache", side_effect=replace_before_save):
+            self.assertEqual(self.command("list")[0]["state"], "exited")
+        self.assertEqual(self.command("list")[0]["state"], "starting")
 
     def test_stale_writer_rejected(self):
         storage._atomic_write_json(self.meta, dict(self.before, generation="B"))

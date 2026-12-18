@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .commands import _next_unique_name
-from .lifecycle import _agent_turn_state, stop_process, synthesize_run_state
+from .lifecycle import stop_process
 from .logs import _count_lines
 from .polling import _block_until_terminal
 from .session import _maybe_capture_agent_session
@@ -444,11 +444,9 @@ def cmd_agent(args: argparse.Namespace) -> int:
             current = _read_json(rdir / FILE_META)
             if not current or current.get("generation") != meta.get("generation"):
                 raise RuntimeError("Another turn replaced this run")
-            if current["state"] != "exited":
-                turn = _agent_turn_state(rdir, current, synthesize_run_state(current, []))
-                if not turn or turn["turnState"] == "running":
-                    raise RuntimeError("Turn still running. Poll or kill it before sending a new ask.")
-                stop_process(current)
+            # A new ask is an explicit steering request, even mid-turn.
+            # Polling alone must leave completed backends free to shut down.
+            stop_process(current)
             # Archive before replacement. A failed copy must leave the old prompt intact.
             prompts = rdir / "prompts"
             prompts.mkdir(exist_ok=True)

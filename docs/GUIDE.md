@@ -143,9 +143,10 @@ with error-shaped output ("don't trust a green result").
   Each is a count with a hint; `verbose:true` (or `runner_section`)
   restores the raw stream. For an adapter run, `delta.newEvents`
   keeps only failing-test markers and failed-section boundaries.
-- `delta` cursors are per-caller (the `agent` param on
-  `runner_status`), so two agents can poll one run without stealing
-  each other's "new output".
+- A cursor records the last event line delivered to a reader. Give each
+  reader a distinct, stable `agent` value on `runner_status` to receive
+  independent updates. Callers that omit it share the `default` cursor.
+  Use `since` to replay events without moving that cursor backwards.
 - `unknownSections` = sections still open at process exit -- the run
   crashed mid-way through them.
 
@@ -188,8 +189,9 @@ call returns the peer agent's answer decision-first, not a transcript:
 - `interrupted` in a response means the backend's LLM call failed
   (rate limit, API error). The session survives -- send a new `ask`
   on the same runId to resume.
-- A new `ask` on a runId auto-kills any in-flight turn first; that is
-  the idiom for "stop what you're doing, do this instead".
+- Once the provider has issued a session ID, a new `ask` on the same
+  runId immediately stops the current turn and redirects the agent.
+  A poll without an ask leaves a completed turn free to finish shutting down.
   `runner_kill` also preserves the conversation (its response carries
   a resumeHint).
 - Token total dropping sharply between turns while cache reads spike

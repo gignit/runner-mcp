@@ -26,6 +26,7 @@ from .storage import (
     run_lock,
     update_run,
 )
+from .waiting import wait_interval
 
 # Blocking-mode wait: 540s (9 min) for ALL blocking runs (sub-agent
 # turns, builds, tests, services, anything).
@@ -102,7 +103,7 @@ def snapshot(rdir: Path, wait: bool):
         elapsed = time.monotonic() - start
         if not wait or _run_is_terminal(synth, turn) or elapsed >= BLOCKING_WAIT_SEC:
             break
-        time.sleep(min(_next_poll_interval(elapsed), BLOCKING_WAIT_SEC - elapsed))
+        wait_interval(min(_next_poll_interval(elapsed), BLOCKING_WAIT_SEC - elapsed))
     events = (
         []
         if meta.get("agentRuntime")
@@ -228,7 +229,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         new_events = [e for e in events if e.line_no > cursor_line]
 
         # Record updated cursor for next time
-        new_cursor_line = events[-1].line_no if events else cursor_line
+        # Another poll for this reader can finish with a newer snapshot
+        # while we're waiting for the lock. Replay affects this response only.
+        new_cursor_line = max(agent_state["lastEventLine"], events[-1].line_no if events else 0)
         agent_state["lastEventLine"] = new_cursor_line
         agent_state["lastCalledAt"] = int(time.time())
         # stderr line tracking

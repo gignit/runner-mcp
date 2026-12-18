@@ -15,7 +15,7 @@ VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 REMIND = {"runner_start", "runner_status", "runner_wait_for", "runner_list", AGENT}
 
 
-async def execute(argv):
+async def execute(argv, cancel):
     worker = await asyncio.create_subprocess_exec(
         sys.executable,
         "-X",
@@ -26,19 +26,20 @@ async def execute(argv):
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        out, err = await worker.communicate(json.dumps(argv).encode())
-    except asyncio.CancelledError:
-        if worker.returncode is None:
-            worker.terminate()
-            await worker.wait()
-        raise
+    # One line dispatches the request. Closing the pipe cancels only
+    # waiting, never the transaction between publishing a run and spawning.
+    worker.stdin.write(json.dumps(argv).encode() + b"\n")
+    cancel.add_done_callback(lambda _: worker.stdin.close())
+    out, err, _ = await asyncio.gather(worker.stdout.read(), worker.stderr.read(), worker.wait())
+    worker.stdin.close()
+    if cancel.cancelled():
+        raise asyncio.CancelledError
     failed = worker.returncode != 0
     data = (err or out) if failed else out
     return failed, data.decode(errors="replace").strip()
 
 
-async def dispatch(method, params):
+async def dispatch(method, params, cancel):
     if method == "initialize":
         version = params.get("protocolVersion")
         return dict(
@@ -57,11 +58,11 @@ async def dispatch(method, params):
     if method == "resources/read":
         if params.get("uri") != GUIDE["uri"]:
             raise ValueError("Unknown resource")
-        _, text = await execute(["guide"])
+        _, text = await execute(["guide"], cancel)
         return dict(contents=[dict(uri=GUIDE["uri"], mimeType=GUIDE["mimeType"], text=text)])
     if method == "tools/call":
         name = params["name"]
-        failed, text = await execute(arguments(name, params.get("arguments", {})))
+        failed, text = await execute(arguments(name, params.get("arguments", {})), cancel)
         content = [dict(type="text", text=text)]
         if not failed and name in REMIND:
             content.append(
@@ -75,10 +76,12 @@ def reply(request_id, **body):
     print(json.dumps(dict(jsonrpc="2.0", id=request_id, **body)), flush=True)
 
 
-async def handle(msg):
+async def handle(msg, cancel):
+    if cancel.cancelled():
+        return
     key = msg["id"]
     try:
-        result = await dispatch(msg["method"], msg.get("params", {}))
+        result = await dispatch(msg["method"], msg.get("params", {}), cancel)
         reply(key, result=result)
     except NotImplementedError:
         reply(key, error=dict(code=-32601, message="Method not found"))
@@ -110,15 +113,21 @@ async def main():
             if msg["method"] == "notifications/cancelled":
                 target = msg.get("params", {}).get("requestId")
                 if type(target) in (str, int) and target in tasks:
-                    tasks[target].cancel()
+                    tasks[target][1].cancel()
             continue
         key = msg["id"]
         if type(key) not in (str, int) or key in tasks:
             reply(None, error=dict(code=-32600, message="Invalid or duplicate request ID"))
             continue
-        tasks[key] = asyncio.create_task(handle(msg))
-        tasks[key].add_done_callback(lambda task, k=key: tasks.pop(k, None))
-    await asyncio.gather(*tasks.values(), return_exceptions=True)
+        # A cancellation notification followed by EOF is idempotent.
+        # Keep draining the worker pipes until dispatch has finished.
+        cancel = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(handle(msg, cancel))
+        tasks[key] = (task, cancel)
+        task.add_done_callback(lambda task, k=key: tasks.pop(k, None))
+    for _, cancel in tasks.values():
+        cancel.cancel()
+    await asyncio.gather(*(task for task, _ in tasks.values()), return_exceptions=True)
 
 
 if __name__ == "__main__":

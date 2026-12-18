@@ -24,6 +24,7 @@ from .settings import (
     _agents_module,
 )
 from .storage import _read_json, _resolve_run_dir
+from .waiting import wait_interval
 
 
 def cmd_section(args: argparse.Namespace) -> int:
@@ -193,13 +194,21 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
                     if inode != st.st_ino or st.st_size < offset:
                         offset = number = 0
                     f.seek(offset)
-                    for raw in f:
+                    # A fast writer must not monopolize the scan or prevent
+                    # checking the other stream, deadline and disconnect.
+                    while offset < st.st_size:
+                        if number % 256 == 0:
+                            wait_interval(0)
+                        raw = f.readline(st.st_size - offset)
+                        if not raw:
+                            break
                         line = _read_log_line(raw.decode("utf-8", errors="replace"))
                         if rx.search(line):
                             return {"stream": stream_name, "lineNo": number + 1, "line": line}
-                        if raw.endswith(b"\n"):
-                            number += 1
-                            offset = f.tell()
+                        if not raw.endswith(b"\n"):
+                            break  # rescan this incomplete line on the next pass
+                        number += 1
+                        offset = f.tell()
                     positions[path] = st.st_ino, offset, number
             except OSError:
                 continue
@@ -221,7 +230,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         if time.monotonic() >= deadline:
             outcome = "timeout"
             break
-        time.sleep(poll_sec)
+        wait_interval(poll_sec)
 
     elapsed = round(time.monotonic() - started_at, 2)
     response: dict[str, Any] = {

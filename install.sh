@@ -7,7 +7,7 @@
 #
 # or pin a version:
 #
-#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.0.0/install.sh | sh
+#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.0.1/install.sh | sh
 #
 # What it does:
 #   1. Detects OS + arch (uname) and selects the matching release tarball.
@@ -35,7 +35,7 @@
 set -eu
 
 # --- Version (stamped by `make release`; default for from-checkout runs) -----
-RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.0.0}"
+RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.0.1}"
 
 REPO="gignit/runner-mcp"
 TOOL="runner-mcp"

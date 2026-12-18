@@ -9,5 +9,9 @@ from core.cli import main
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["_request"]:
-        sys.exit(main(json.loads(sys.stdin.buffer.read())))
+        from core.waiting import watch_disconnect
+
+        argv = json.loads(sys.stdin.buffer.readline())
+        watch_disconnect(sys.stdin.fileno())
+        sys.exit(main(argv))
     sys.exit(main())

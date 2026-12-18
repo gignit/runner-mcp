@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -46,40 +47,37 @@ def _set_pty_winsize(fd: int, rows: int = 50, cols: int = 200) -> None:
 
 def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -> int:
     """Launch a detached worker, then wait for its process identity."""
-    stdout_path = rdir / FILE_STDOUT
-    stderr_path = rdir / FILE_STDERR
     meta_path = rdir / FILE_META
-    pid_path = rdir / FILE_PID
-
-    # Touch the log files so they exist even if the script writes nothing.
-    stdout_path.touch()
-    stderr_path.touch()
-    # Clear stale pid file so the parent's wait-for-pid loop sees the new write
-    if pid_path.exists():
-        pid_path.unlink()
-
-    # Register in the global runId -> runDir index so future MCP calls can
-    # resolve this run without knowing the original cwd.
-    _index_register(run_id, rdir)
+    meta = _read_json(meta_path)
+    try:
+        (rdir / FILE_STDOUT).touch()
+        (rdir / FILE_STDERR).touch()
+        (rdir / FILE_PID).unlink(missing_ok=True)
+        _index_register(run_id, rdir)
+        if IS_WINDOWS:
+            mode = _win.launch_supervisor(
+                Path(__file__).with_name("runner_core.py"), rdir, cmd, cwd, name, run_id
+            )
+        else:
+            child = _launch_posix(rdir)
+    except (OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        # Only a failed launch is terminal. A slow acknowledgement below
+        # can still belong to a live command and must not be marked failed.
+        update_run(
+            rdir,
+            meta,
+            state="exited",
+            result="failed",
+            exitCode=-1,
+            endedAt=int(time.time()),
+            fatalMsg=str(exc),
+        )
+        raise
 
     if IS_WINDOWS:
-        return _spawn_into_windows(rdir, cmd, cwd, name, run_id)
+        update_run(rdir, meta, detach=mode)
+        return _wait_for_windows_pid(rdir / FILE_PID)
 
-    # The supervisor owns its own session and no client pipes. It runs
-    # synchronously in a new interpreter, never inside the MCP transport.
-    child = subprocess.Popen(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("runner_core.py")),
-            "_supervise",
-            "--run-dir",
-            str(rdir),
-        ],
-        start_new_session=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         current = _read_json(meta_path) or {}
@@ -92,6 +90,24 @@ def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -
             return -1
         time.sleep(0.025)
     raise RuntimeError(f"Startup pending for {run_id}, check status before retrying")
+
+
+def _launch_posix(rdir: Path) -> subprocess.Popen:
+    # The supervisor owns its own session and no client pipes. It runs
+    # synchronously in a new interpreter, never inside the MCP transport.
+    return subprocess.Popen(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("runner_core.py")),
+            "_supervise",
+            "--run-dir",
+            str(rdir),
+        ],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def _supervise_posix(rdir: Path) -> int:
@@ -139,8 +155,9 @@ def _supervise_posix(rdir: Path) -> int:
     devnull = os.open(os.devnull, os.O_RDONLY)
     proc = subprocess.Popen(
         cmd,
+        # Inherit the detached supervisor's group so an explicit kill
+        # still has a verifiable leader if the shell exits before its children.
         shell=True,
-        start_new_session=True,
         stdin=devnull,
         stdout=out_slave,
         stderr=err_slave,
@@ -160,6 +177,7 @@ def _supervise_posix(rdir: Path) -> int:
         meta,
         pid=proc.pid,
         pidCreatedAt=process_stamp(proc.pid),
+        processGroup=os.getpgrp(),
         supervisorPid=os.getpid(),
         supervisorCreatedAt=process_stamp(os.getpid()),
         state="running",
@@ -253,15 +271,7 @@ def _finalize_run(
 WIN_PID_WAIT_SEC = 15.0
 
 
-def _spawn_into_windows(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -> int:
-    """Windows launch path: start a detached supervisor
-    (`runner_core.py _supervise`) that escapes the agent's Job Object, runs
-    the command, captures its output, and records the result. See
-    runner_win.py for the mechanism and its fallbacks."""
-    pid_path = rdir / FILE_PID
-    mode = _win.launch_supervisor(Path(__file__).with_name("runner_core.py"), rdir, cmd, cwd, name, run_id)
-    meta = _read_json(rdir / FILE_META) or {}
-    update_run(rdir, meta, detach=mode)
+def _wait_for_windows_pid(pid_path: Path) -> int:
     deadline = time.time() + WIN_PID_WAIT_SEC
     while time.time() < deadline:
         if pid_path.exists():
