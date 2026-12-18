@@ -43,7 +43,6 @@ FILE_LIST_CACHE = "list_cache.json"  # cached scoreboard entry for terminal runs
 
 FILE_TRACKER = "tracker.json"  # per-(agent,run) last_event_seen + last_stderr_line
 
-FILE_PID = "pid"
 
 # Stall threshold: if no event arrives for this long, status reports
 # stalled_for_sec > 0 so the agent can decide to investigate.

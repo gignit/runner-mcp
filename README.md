@@ -8,7 +8,7 @@ See the [feature comparison and verification](PARITY.md) for changes from the or
 
 ## Build and install
 
-Use Python 3.10+ with SQLite, Go (see `tui/go.mod`) and Make on macOS or Linux.
+Use Python 3.10+ with SQLite, `/bin/bash`, Go (see `tui/go.mod`) and Make on macOS or Linux.
 
 ```sh
 make check

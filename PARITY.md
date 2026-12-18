@@ -76,3 +76,34 @@ names, types, required status and sets of allowed values.
 
 Some older commit IDs belong to the pre-flattening history in the original
 checkout and may be absent from a new clone.
+
+## 1.0.3 platform follow-up
+
+The post-install review used the original process model in `784f980` and the
+turn semantics in `cbf3e3d` as the baseline. Disconnect still leaves runs
+alone. Explicit kill can now reach a Windows job after its shell exits.
+Startup uses the same metadata acknowledgement on both platforms. Status
+rechecks an apparent crash against the supervisor's final record and logs.
+Purge protects live processes and uses the turn outcome for agent runs.
+Interrupted turns remain eligible for the failed filter. An unreadable
+turn matches neither result filter.
+
+- macOS ARM64 passed `make check`, the installed Go race suite, an interactive
+  terminal smoke test and authenticated Copilot continuation across MCP restart.
+  A fresh client saw 1.0.3 and 12 tools.
+- Linux ARM64 with Python 3.10 and amd64 with Python 3.13 passed non-root
+  installations from checksummed archives, 89 Python tests and 25 Go tests
+  per architecture. Docker ran amd64 through emulation.
+- PowerShell staged Windows amd64 and ARM64 archives and both checksums
+  verified. Windows Python 3.11 on amd64 Wine ran 78 tests against the
+  staged server and supporting code. Thirteen tests were skipped, including
+  POSIX fixtures and the authenticated Copilot test. Coverage includes
+  cmd.exe, separate pipes, disconnect, restart, purge and Job Object kill
+  with an inherited pipe after shell exit.
+- With the Wine 10 bcryptprimitives library added to Wine 8, all 25 Windows
+  Go tests passed using Go 1.25.0, including the seven TUI actions. Go 1.27.4
+  reported five failures in test cleanup with Wine's invalid-function error
+  on unlinkat. No application assertion failed in that run.
+- A native Windows host is still needed to verify user PATH registration,
+  Git Bash and PowerShell launch, breakaway and WMI under a restrictive host
+  job, and Go 1.27 cleanup. Windows ARM64 was cross-built only.

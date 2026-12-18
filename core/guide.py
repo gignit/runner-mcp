@@ -54,7 +54,7 @@ def cmd_helpers(args: argparse.Namespace) -> int:
             "sysPath": str(lib),
             "importLine": "import runnerlog",
             "absolutePath": str(lib / "runnerlog.py"),
-            "snippet": _PYTHON_SNIPPET.replace("@LIB_DIR@", str(lib)),
+            "snippet": _PYTHON_SNIPPET.replace("@LIB_DIR@", repr(str(lib))),
         },
         "cli": {
             "command": "runnerlog",
@@ -111,7 +111,7 @@ runnerlog_event "doc 1 of 19 complete"
 
 _PYTHON_SNIPPET = """\
 import sys, os
-sys.path.insert(0, "@LIB_DIR@")
+sys.path.insert(0, @LIB_DIR@)
 import runnerlog
 
 with runnerlog.section("compile"):

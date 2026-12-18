@@ -53,6 +53,26 @@ class InstallerTests(unittest.TestCase):
             register.clean_claude_projects(tree, run, False)
             self.assertEqual(actions, [(("remove", "runner", "-s", "local"), str(home))])
 
+    def test_reinstall_replaces_missing_managed_interpreter(self):
+        from unittest.mock import patch
+
+        from core import register
+
+        with tempfile.TemporaryDirectory() as td:
+            missing = str(Path(td) / "deleted venv" / "python3")
+            status = f"command: {missing}\nargs: {register.ENTRY}"
+            with patch.object(register.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, stdout=status)
+                register.register_cli("codex", "codex", False)
+                self.assertEqual([call.args[0][2] for call in run.call_args_list], ["get", "remove", "add"])
+                self.assertEqual(run.call_args.args[0][-2:], [sys.executable, register.ENTRY])
+            self.assertFalse(register.missing_interpreter("command: python3", None))
+            self.assertFalse(
+                register.missing_interpreter(
+                    "", dict(command=missing, args=[register.ENTRY], env={"KEEP": "1"})
+                )
+            )
+
     def test_path_detection_and_custom_configuration(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)

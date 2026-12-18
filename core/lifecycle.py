@@ -11,14 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from .parsing import Section
+from .session import _maybe_capture_agent_session
 from .settings import FILE_META, IS_WINDOWS, _agents_module, _win
 from .storage import _atomic_write_json, _read_json, _resolve_run_dir, run_lock
 
 
-def process_stamp(pid: int) -> str | None:
+def process_stamp(pid: int) -> str | int | None:
     """Read process creation time, treating zombies as finished."""
     if pid <= 0:
         return None
+    if IS_WINDOWS:
+        return _win.process_create_time(pid)
     if sys.platform.startswith("linux"):
         try:
             fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
@@ -213,14 +216,14 @@ def stop_process(meta: dict) -> bool:
     if not _process_alive(pid, stamp):
         if meta.get("processGroup") and _process_alive(meta.get("pid") or 0, meta.get("pidCreatedAt")):
             raise RuntimeError("Missing supervisor for live command")
-        return False
+        # On Windows descendants can hold the pipes after the shell exits.
+        stamp = meta.get("supervisorCreatedAt")
+        if not IS_WINDOWS or not _process_alive(meta.get("supervisorPid") or 0, stamp):
+            return False
     if not stamp or not _kill_process_tree(meta):
         raise RuntimeError("Could not verify or signal the process group")
     for _ in range(80):
-        if not _process_alive(pid, stamp) and (
-            not meta.get("processGroup")
-            or not _process_alive(meta.get("pid") or 0, meta.get("pidCreatedAt"))
-        ):
+        if not run_alive(meta):
             return True
         time.sleep(0.025)
     raise RuntimeError("Termination was not confirmed. No replacement started.")
@@ -245,6 +248,7 @@ def cmd_kill(args: argparse.Namespace) -> int:
         return 1
     before = _read_json(rdir / FILE_META)
     meta, killed = _kill_run_pgroup(rdir, before)
+    meta = _maybe_capture_agent_session(rdir, meta)
     pid = meta.get("pid")
     if not killed:
         response = dict(runId=args.run_id, killed=False, reason="process not alive")
@@ -263,23 +267,11 @@ def cmd_kill(args: argparse.Namespace) -> int:
 
 
 def _attach_resume_hint(response: dict[str, Any], meta: dict[str, Any]) -> None:
-    """For sub-agent runs, tell the caller the conversation isn't gone.
-
-    Killing a sub-agent run stops the in-flight turn but the backend
-    session id is preserved in meta.json. The caller can dispatch a new
-    ask on the same runId to resume the conversation -- opencode loads
-    -s <sessionId> and the sub-agent picks up its prior memory of the
-    conversation. Without this hint, an agent reading the bare
-    {killed: true} response might believe the conversation is gone.
-    """
     if meta.get("agentRuntime"):
-        run_id = meta.get("runId") or response.get("runId")
-        response["conversationPreserved"] = True
+        preserved = bool(meta.get("agentSessionId"))
+        response["conversationPreserved"] = preserved
         response["resumeHint"] = (
-            f"The sub-agent's conversation is NOT gone. Backend session id "
-            f"is preserved. To resume, dispatch a new turn on the same runId: "
-            f"research_and_code_assistant_agent {{ runId: {run_id!r}, "
-            f"ask: '<your next instruction>' }}. The sub-agent will see the "
-            f"full prior conversation context plus your new message, just "
-            f"like a human typing in the middle of a session."
+            "Send a new ask with this runId to resume the backend session."
+            if preserved
+            else "No backend session ID was captured. A new ask may start fresh."
         )

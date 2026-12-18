@@ -31,7 +31,7 @@
 param(
     [switch]$Uninstall,
     [switch]$Yes,
-    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.0.2" }),
+    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.0.3" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
     [switch]$NoRegister
 )
@@ -175,7 +175,7 @@ function Install-Payload($zipPath, $work) {
         if (Test-Path $prior) { Move-Item $prior $InstallDir }
         throw
     }
-    Set-Content -Path (Join-Path $InstallDir "python.path") -Value $script:PythonBin -Encoding ASCII
+    [IO.File]::WriteAllText((Join-Path $InstallDir "python.path"), $script:PythonBin)
     Ok "Installed to $InstallDir"
 }
 
@@ -193,7 +193,7 @@ function Install-Clis {
     [IO.File]::WriteAllText((Join-Path $BinDir "runnerlog.cmd"), $shim)
     Ok "Wrote $(Join-Path $BinDir 'runnerlog.cmd')"
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $parts = @(); if ($userPath) { $parts = $userPath.Split(';') | Where-Object { $_ } }
+    $parts = @(); if ($userPath) { $parts = @($userPath.Split(';') | Where-Object { $_ }) }
     if ($parts -notcontains $BinDir) {
         [Environment]::SetEnvironmentVariable("Path", (($parts + $BinDir) -join ';'), "User")
         Set-Content -Path $PathMarker -Value $BinDir -Encoding ASCII

@@ -19,7 +19,6 @@ from .polling import _block_until_terminal
 from .settings import (
     FILE_LIST_CACHE,
     FILE_META,
-    FILE_PID,
     FILE_STDERR,
     FILE_STDOUT,
     FILE_TRACKER,
@@ -200,7 +199,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
             now = int(time.time())
             meta.update(state="exited", exitCode=-9, result="failed", endedAt=now, killedAt=now)
             _atomic_write_json(rdir / FILE_META, meta)
-        for filename in (FILE_STDOUT, FILE_STDERR, FILE_TRACKER, FILE_PID, FILE_LIST_CACHE):
+        for filename in (FILE_STDOUT, FILE_STDERR, FILE_TRACKER, FILE_LIST_CACHE):
             _remove_for_restart(rdir / filename)
 
         # Reset meta but preserve identity + restart history

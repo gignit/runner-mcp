@@ -14,7 +14,6 @@ from .lifecycle import process_stamp
 from .parsing import build_sections, parse_events
 from .settings import (
     FILE_META,
-    FILE_PID,
     FILE_STDERR,
     FILE_STDOUT,
     IS_WINDOWS,
@@ -52,7 +51,6 @@ def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -
     try:
         (rdir / FILE_STDOUT).touch()
         (rdir / FILE_STDERR).touch()
-        (rdir / FILE_PID).unlink(missing_ok=True)
         _index_register(run_id, rdir)
         if IS_WINDOWS:
             mode = _win.launch_supervisor(
@@ -76,18 +74,17 @@ def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -
 
     if IS_WINDOWS:
         update_run(rdir, meta, detach=mode)
-        return _wait_for_windows_pid(rdir / FILE_PID)
 
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + (15 if IS_WINDOWS else 10)
     while time.monotonic() < deadline:
         current = _read_json(meta_path) or {}
         if current.get("state") != "starting":
             return current.get("pid") or -1
-        if child.poll() is not None:
-            update_run(
+        if not IS_WINDOWS and child.poll() is not None:
+            latest = update_run(
                 rdir, current, state="exited", result="failed", exitCode=-1, endedAt=int(time.time())
             )
-            return -1
+            return latest.get("pid") or -1
         time.sleep(0.025)
     raise RuntimeError(f"Startup pending for {run_id}, check status before retrying")
 
@@ -265,24 +262,6 @@ def _finalize_run(
         _atomic_write_json(meta_path, meta)
 
 
-# Windows: how long the caller waits for the detached supervisor to report
-# the command's PID. Longer than POSIX: a fresh Python plus the shell
-# take ~0.5-1s to start, and the WMI fallback adds PowerShell's start-up.
-WIN_PID_WAIT_SEC = 15.0
-
-
-def _wait_for_windows_pid(pid_path: Path) -> int:
-    deadline = time.time() + WIN_PID_WAIT_SEC
-    while time.time() < deadline:
-        if pid_path.exists():
-            break
-        time.sleep(0.05)
-    try:
-        return int(pid_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return -1
-
-
 def cmd_supervise(args: argparse.Namespace) -> int:
     """Internal (Windows): the detached half of a spawn. Runs in its own
     process outside the agent's job, joins a per-run Job Object so a kill
@@ -309,11 +288,15 @@ def cmd_supervise(args: argparse.Namespace) -> int:
     meta_path = rdir / FILE_META
     stdout_path = rdir / FILE_STDOUT
     stderr_path = rdir / FILE_STDERR
-    pid_path = rdir / FILE_PID
     spec = _win.read_spec(rdir)
     run_id = spec["runId"]
 
-    env = dict(spec.get("env") or os.environ)
+    # WMI launches this dedicated supervisor with the user's default environment.
+    # Shell discovery must see the caller's overrides and PATH too.
+    if "env" in spec:
+        os.environ.clear()
+        os.environ.update(spec["env"])
+    env = dict(os.environ)
     env["RUNNER_RUN_ID"] = run_id
     env["RUNNER_RUN_ROOT"] = str(rdir)
     env["RUNNER_PYTHON"] = sys.executable
@@ -346,24 +329,18 @@ def cmd_supervise(args: argparse.Namespace) -> int:
 
     def on_started(proc) -> None:
         started_pid.append(proc.pid)
-        m = _read_json(meta_path) or meta
-        m["pid"] = proc.pid
-        m["pidCreatedAt"] = _win.process_create_time(proc.pid)
-        m["state"] = "running"
-        update_run(rdir, meta, pid=proc.pid, pidCreatedAt=m["pidCreatedAt"], state="running")
-        pid_path.write_text(str(proc.pid))
+        update_run(
+            rdir, meta, pid=proc.pid, pidCreatedAt=_win.process_create_time(proc.pid), state="running"
+        )
 
     rc = _win.run_child(
         _win.shell_argv(kind, exe, spec["cmd"]), spec.get("cwd"), env, stdout_path, stderr_path, on_started
     )
-    if not pid_path.exists():
-        # The command never started; give the caller something to read.
-        pid_path.write_text("0")
     _finalize_run(
         meta_path,
         stdout_path,
         rc,
-        _read_json(meta_path) or meta,
+        meta,
         pid=started_pid[0] if started_pid else None,
     )
     return 0

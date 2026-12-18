@@ -22,9 +22,18 @@ class StdioTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         (self.root / ".git").mkdir()
         self.env = dict(os.environ, XDG_STATE_HOME=str(self.root / "state"))
+        if os.name == "nt":
+            self.env["RUNNER_SHELL"] = "cmd"
         self.jobs = set()
         self.connect()
         self.addCleanup(self.disconnect)
+
+    def script(self, code):
+        (self.root / "fixture.py").write_text(code, encoding="utf-8")
+        return f'"{sys.executable}" -X utf8 fixture.py'
+
+    def service(self):
+        return self.script("import time; print('ready', flush=True); time.sleep(60)")
 
     def connect(self):
         self.server = subprocess.Popen(
@@ -79,7 +88,9 @@ class StdioTests(unittest.TestCase):
         self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
         self.assertIn("pytest", tools["runner_start"]["properties"]["parser"]["enum"])
         self.assertIn("Runner", self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"])
-        self.assertEqual(self.call("runner_helpers")["guide"], str(ROOT / "docs/GUIDE.md"))
+        helpers = self.call("runner_helpers")
+        self.assertEqual(helpers["guide"], str(ROOT / "docs/GUIDE.md"))
+        compile(helpers["python"]["snippet"], "runner_helpers", "exec")
         self.assertEqual(
             set(tools),
             {
@@ -109,16 +120,19 @@ class StdioTests(unittest.TestCase):
         self.assertFalse(
             self.call("runner_start", cmd="echo one && echo two", allow_error=True).get("runId")
         )
-        data = self.call("runner_start", cmd='echo "hello 🌵"; echo oops >&2; exit 2', noScrub=True)
+        data = self.call(
+            "runner_start",
+            cmd=self.script("import sys; print('hello 🌵'); print('oops', file=sys.stderr); sys.exit(2)"),
+            noScrub=True,
+        )
         self.assertEqual(data["exitCode"], 2)
         self.assertIn("🌵", str(data["stdout"]))
         self.assertIn("oops", str(data["stderr"]))
         self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
         self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
 
-    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
     def test_detach_restart_kill_and_purge(self):
-        data = self.call("runner_start", cmd="echo ready; sleep 60", noScrub=True, blocking=False)
+        data = self.call("runner_start", cmd=self.service(), noScrub=True, blocking=False)
         rid = data["runId"]
         self.jobs.add(rid)
         self.close()
@@ -135,9 +149,8 @@ class StdioTests(unittest.TestCase):
         self.jobs.remove(rid)
         self.assertEqual(self.call("runner_purge", runId=rid)["purged"][0]["runId"], rid)
 
-    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
     def test_cancel_wait_preserves_service(self):
-        rid = self.call("runner_start", cmd="sleep 60", blocking=False)["runId"]
+        rid = self.call("runner_start", cmd=self.service(), blocking=False)["runId"]
         self.jobs.add(rid)
         self.send(
             dict(
@@ -153,13 +166,12 @@ class StdioTests(unittest.TestCase):
         self.connect()
         self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
 
-    @unittest.skipIf(os.name == "nt", "POSIX service fixture")
     def test_disconnect_while_blocking_does_not_cancel_run(self):
         self.send(
             dict(
                 id="launch",
                 method="tools/call",
-                params=dict(name="runner_start", arguments=dict(cmd="sleep 12")),
+                params=dict(name="runner_start", arguments=dict(cmd=self.service())),
             )
         )
         for _ in range(50):
@@ -185,7 +197,7 @@ class StdioTests(unittest.TestCase):
                 dict(
                     id="launch",
                     method="tools/call",
-                    params=dict(name="runner_start", arguments=dict(cmd="echo launched")),
+                    params=dict(name="runner_start", arguments=dict(cmd=self.script("print('launched')"))),
                 )
             )
             for _ in range(200):
@@ -207,6 +219,30 @@ class StdioTests(unittest.TestCase):
         self.assertNotEqual(status["state"], "starting")
         self.assertIn("launched", str(self.call("runner_status", runId=rid)["stdout"]))
 
+    @unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+    def test_windows_job_outlives_shell(self):
+        from core import runner_win
+
+        cmd = self.script("""import subprocess, sys
+proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(45)"],
+                        stdout=sys.stdout, stderr=sys.stderr)
+print(proc.pid)
+""")
+        data = self.call("runner_start", cmd=cmd, blocking=False)
+        rid = data["runId"]
+        self.jobs.add(rid)
+        self.call("runner_wait_for", runId=rid, pattern="[0-9]+")
+        child = int((self.root / ".runner" / rid / "stdout.log").read_text().strip())
+        for _ in range(100):
+            if not runner_win.process_alive(data["pid"]):
+                break
+            time.sleep(0.05)
+        self.assertFalse(runner_win.process_alive(data["pid"]))
+        self.assertTrue(runner_win.process_alive(child))
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
+        self.jobs.remove(rid)
+        self.assertFalse(runner_win.process_alive(child))
+
     @unittest.skipIf(os.name == "nt", "POSIX process groups")
     def test_explicit_kill_when_shell_exits_first(self):
         data = self.call("runner_start", cmd="sleep 12 & echo $!", noScrub=True, blocking=False)
@@ -221,9 +257,15 @@ class StdioTests(unittest.TestCase):
         self.jobs.remove(rid)
         self.assertEqual(self.call("runner_status", runId=rid)["state"], "exited")
         for _ in range(50):
-            stat = subprocess.run(
-                ["ps", "-p", str(child), "-o", "stat="], capture_output=True, text=True
-            ).stdout.strip()
+            if sys.platform.startswith("linux"):
+                try:
+                    stat = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].strip()
+                except FileNotFoundError:
+                    return
+            else:
+                stat = subprocess.run(
+                    ["ps", "-p", str(child), "-o", "stat="], capture_output=True, text=True
+                ).stdout.strip()
             if not stat or stat.startswith("Z"):
                 return
             time.sleep(0.02)
@@ -401,11 +443,15 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.call(section["tool"], **section["args"])
 
     def test_marker_sections_and_test_parser(self):
-        command = """printf '%s\\n' '::run:: {"v":"section_start","name":"build"}' '::run:: {"v":"section_end","name":"build","status":"ok"}'"""
+        command = self.script("""print('::run:: {"v":"section_start","name":"build"}')
+print('::run:: {"v":"section_end","name":"build","status":"ok"}')
+""")
         data = self.call("runner_start", cmd=command)
         self.assertEqual(data["sectionsDone"], 1, data)
         self.call("runner_section", runId=data["runId"], name="build")
-        data = self.call("runner_start", cmd="echo 'ok   example/test  0.005s'", parser="go-test")
+        data = self.call(
+            "runner_start", cmd=self.script("print('ok   example/test  0.005s')"), parser="go-test"
+        )
         self.assertEqual(data.get("parserUsed"), "go-test", data)
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixtures")

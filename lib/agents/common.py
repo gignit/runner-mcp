@@ -99,7 +99,7 @@ def _sh_path(p) -> str:
 
 def _python_sh() -> str:
     """Render with the interpreter selected at install time, including GUI launches."""
-    return _sh_path(sys.executable)
+    return _sh_path(sys.executable) + " -X utf8"
 
 
 def _exe(name: str) -> str:

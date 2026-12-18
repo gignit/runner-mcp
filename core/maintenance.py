@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .lifecycle import run_alive
+from .lifecycle import _agent_turn_state, run_alive
 from .settings import FILE_META, FILE_STDERR, FILE_STDOUT
 from .storage import (
     _read_json,
@@ -58,6 +58,13 @@ def cmd_purge(args: argparse.Namespace) -> int:
             if args.older_than and time.time() - end < args.older_than:
                 filtered.append(dict(item, reason="too recent"))
                 continue
+            if meta.get("agentRuntime"):
+                # The renderer may exit zero after a backend failure. Purge has two
+                # filters, so an interrupted turn remains eligible for failed.
+                turn = _agent_turn_state(path, meta, {"state": "exited"})
+                item["result"] = None
+                if turn and turn["view"] is not None:
+                    item["result"] = "success" if turn["turnState"] == "complete" else "failed"
             if args.result and args.result != item["result"]:
                 filtered.append(dict(item, reason="result mismatch"))
                 continue

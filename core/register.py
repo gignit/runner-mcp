@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -24,6 +25,10 @@ def missing_script(script):
     path = Path(script)
     if not path.is_absolute() or path.suffix.lower() not in (".js", ".cjs", ".mjs", ".py"):
         return False
+    return missing_file(path)
+
+
+def missing_file(path):
     try:
         path.stat()
     except FileNotFoundError:
@@ -59,6 +64,28 @@ def registered_script(text):
         if Path(script).is_absolute() and Path(script).suffix.lower() in (".js", ".cjs", ".mjs", ".py"):
             return script
     return ""
+
+
+def missing_interpreter(current, entry):
+    """Only repair a missing, absolute Python executable for our own entry."""
+    if entry is not None:
+        command = entry.get("command", "")
+        if entry.get("args") != [ENTRY] or entry.get("env"):
+            return False
+    else:
+        command = ""
+        for line in current.splitlines():
+            key, _, value = line.strip().partition(":")
+            if key.lower() == "env" and value.strip() not in ("", "-"):
+                return False
+            if key.lower() in ("command", "runner"):
+                command = value.strip().removesuffix(" " + ENTRY).strip("\"'")
+    if not isinstance(command, str):
+        return False
+    path = Path(command)
+    if not path.is_absolute() or not re.fullmatch(r"python[0-9.]*(?:\.exe)?", path.name, re.I):
+        return False
+    return missing_file(path)
 
 
 def clean_claude_projects(data, run, remove):
@@ -122,6 +149,7 @@ def register_cli(name, exe, remove):
             [exe, "mcp", *args], check=check, capture_output=True, text=True, timeout=45, cwd=cwd
         )
 
+    entry = None
     scope = ["-s", "user"] if name == "claude" else []
     if name == "claude":
         config = (
@@ -143,7 +171,7 @@ def register_cli(name, exe, remove):
         current = status.stdout if status.returncode == 0 else ""
     if current:
         script = current if name == "claude" else registered_script(current)
-        if script == ENTRY and not remove:
+        if script == ENTRY and not remove and not missing_interpreter(current, entry):
             if name == "claude":
                 clean_claude_projects(data, run, remove)
             print(f"{name}: already registered")

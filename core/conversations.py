@@ -17,7 +17,6 @@ from .session import _maybe_capture_agent_session, extract_session_id
 from .settings import (
     _AGENTS_DIR,
     FILE_META,
-    FILE_PID,
     FILE_STDERR,
     FILE_STDOUT,
     FILE_TRACKER,
@@ -456,8 +455,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             previous = rdir / "prompt.md"
             if previous.exists():
                 (prompts / f"{meta['agentTurnCount']}.md").write_bytes(previous.read_bytes())
-            for filename in (FILE_TRACKER, FILE_PID):
-                (rdir / filename).unlink(missing_ok=True)
+            (rdir / FILE_TRACKER).unlink(missing_ok=True)
 
         # Write the new turn's prompt. Backends consume it via file or stdin
         # redirection in the spawned shell pipeline (see runtime.build_cmd).

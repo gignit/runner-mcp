@@ -85,7 +85,9 @@ class AgentRunCase(unittest.TestCase):
     def live_pid(self) -> int:
         # Own session => own process group, so a kill of the run's group
         # cannot reach the test process.
-        proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=sys.platform != "win32"
+        )
         self.procs.append(proc)
         return proc.pid
 
@@ -118,6 +120,15 @@ class AgentRunCase(unittest.TestCase):
             "parser": "none",
             "blockingMode": True,
         }
+        if settings.IS_WINDOWS and pid:
+            # Exercise the same Job Object termination path as a real run.
+            kernel = settings._win._k32
+            job = kernel.CreateJobObjectW(None, run_id)
+            self.assertTrue(job)
+            self.addCleanup(kernel.CloseHandle, job)
+            proc = next(child for child in self.procs if child.pid == pid)
+            self.assertTrue(kernel.AssignProcessToJobObject(job, int(proc._handle)))
+            meta["jobName"] = run_id
         if agent:
             meta.update(
                 {

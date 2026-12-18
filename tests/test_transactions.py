@@ -70,6 +70,66 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(record["result"], "failed")
                 self.assertEqual(record["fatalMsg"], str(error))
 
+    def test_shell_exit_does_not_hide_live_windows_job(self):
+        meta = dict(self.before, supervisorPid=5678, supervisorCreatedAt=9012)
+        with (
+            patch.object(lifecycle, "IS_WINDOWS", True),
+            patch.object(lifecycle, "_process_alive", side_effect=[False, True, False, False]) as alive,
+            patch.object(lifecycle, "_kill_process_tree", return_value=True) as kill,
+        ):
+            self.assertTrue(lifecycle.stop_process(meta))
+            alive.assert_any_call(5678, 9012)
+            kill.assert_called_once_with(meta)
+
+    def test_fast_exit_before_parent_poll(self):
+        def finish():
+            storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0))
+            return 0
+
+        storage._atomic_write_json(self.meta, dict(self.before, state="starting", pid=None))
+        with (
+            patch.object(supervisor, "IS_WINDOWS", False),
+            patch.object(supervisor, "_launch_posix") as launch,
+        ):
+            launch.return_value.poll.side_effect = finish
+            pid = supervisor._spawn_into(self.path, "echo ok", str(self.home), "example", self.rid)
+        self.assertEqual(pid, self.before["pid"])
+
+    def test_exit_during_status_parse(self):
+        log = self.path / "stdout.log"
+        log.write_text('::run:: {"v":"section_start","name":"build"}\n')
+        parse = polling.parse_events
+
+        def finish(*args, **kwargs):
+            events = parse(*args, **kwargs)
+            if len(events) == 1:
+                with log.open("a") as output:
+                    output.write('::run:: {"v":"section_end","name":"build","status":"ok"}\n')
+                storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0))
+            return events
+
+        with (
+            patch.object(lifecycle, "run_alive", side_effect=[True, False]),
+            patch.object(polling, "parse_events", side_effect=finish),
+        ):
+            status = self.command("status", "--run-id", self.rid)
+        self.assertEqual(status["sectionsDone"], 1)
+        self.assertEqual(status["exitCode"], 0)
+        self.assertEqual(status["result"], "success")
+
+    def test_failed_agent_with_successful_renderer_survives_success_purge(self):
+        storage._atomic_write_json(
+            self.meta,
+            dict(self.before, agentRuntime="codex", state="exited", pid=0, result="success", exitCode=0),
+        )
+        with patch.object(
+            maintenance, "_agent_turn_state", return_value={"view": None, "turnState": "failed"}
+        ):
+            self.assertFalse(self.command("purge", "--result", "failed")["purged"])
+        self.assertFalse(self.command("purge", "--result", "success")["purged"])
+        self.assertTrue(self.meta.exists())
+        self.assertTrue(self.command("purge", "--result", "failed")["purged"])
+
     def test_failed_signal_does_not_replace_process_or_logs(self):
         log = self.path / "stdout.log"
         log.write_text("preserve")
@@ -88,7 +148,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_only_one_kill_claims_the_same_generation(self):
         with (
-            patch.object(lifecycle, "_process_alive", side_effect=[True, False]),
+            patch.object(lifecycle, "_process_alive", side_effect=[True, False, False]),
             patch.object(lifecycle, "_kill_process_tree", return_value=True) as signal,
         ):
             first, second = [lifecycle._kill_run_pgroup(self.path, self.before) for _ in range(2)]

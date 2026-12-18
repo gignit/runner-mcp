@@ -15,7 +15,7 @@ import (
 // an isolated project. RUNNER_TEST_ROOT also exercises the staged install.
 func TestRunnerClientIntegration(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX service fixture")
+		t.Setenv("RUNNER_SHELL", "cmd")
 	}
 	root := os.Getenv("RUNNER_TEST_ROOT")
 	if root == "" {
@@ -54,11 +54,19 @@ func TestRunnerClientIntegration(t *testing.T) {
 		}
 		return raw, filter
 	}
-	script := "echo '::run:: {\"v\":\"event\",\"msg\":\"fresh\"}'\necho 'READY http://localhost:8123'\necho warning >&2\nsleep 30\n"
-	if err := os.WriteFile("job.sh", []byte(script), 0600); err != nil {
+	script := `import sys, time
+print('::run:: {"v":"event","msg":"fresh"}')
+print('READY http://localhost:8123', flush=True)
+print('warning', file=sys.stderr, flush=True)
+time.sleep(60)
+`
+	if err := os.WriteFile("job.py", []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
-	do("start", map[string]string{"cmd": "bash job.sh", "name": "fixture", "description": "TUI integration"})
+	py := append([]string{}, pythonCommand(core)...)
+	py[0] = `"` + py[0] + `"`
+	command := strings.Join(py, " ") + " job.py"
+	do("start", map[string]string{"cmd": command, "name": "fixture", "description": "TUI integration"})
 	defer func() {
 		if job.RunID != "" {
 			_, _, _, _, _ = r.runAction(dir, actions["kill"], &job, nil)
@@ -74,7 +82,7 @@ func TestRunnerClientIntegration(t *testing.T) {
 	}
 	oldID := job.RunID
 	job = jobs[0]
-	if job.RunID != oldID || job.State != "running" || job.Description != "TUI integration" || len(job.Endpoints) == 0 || readInputContent(job.RunRoot) != "bash job.sh" {
+	if job.RunID != oldID || job.State != "running" || job.Description != "TUI integration" || len(job.Endpoints) == 0 || readInputContent(job.RunRoot) != command {
 		t.Fatalf("bad list: %+v", job)
 	}
 	logs := loadLogsCmd(job.RunID, job.RunRoot)().(logsMsg)

@@ -104,13 +104,27 @@ def snapshot(rdir: Path, wait: bool):
         if not wait or _run_is_terminal(synth, turn) or elapsed >= BLOCKING_WAIT_SEC:
             break
         wait_interval(min(_next_poll_interval(elapsed), BLOCKING_WAIT_SEC - elapsed))
-    events = (
-        []
-        if meta.get("agentRuntime")
-        else parse_events(rdir / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
-    )
-    sections = build_sections(events)
-    return meta, events, sections, synthesize_run_state(meta, sections), turn
+    while True:
+        events = (
+            []
+            if meta.get("agentRuntime")
+            else parse_events(rdir / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
+        )
+        sections = build_sections(events)
+        synth = synthesize_run_state(meta, sections)
+        if synth["state"] == meta["state"]:
+            return meta, events, sections, synth, turn
+
+        # Apparent crash. The supervisor may have closed sections and published
+        # its final result while we parsed. Read the finished logs once if so.
+        latest = _read_json(rdir / FILE_META)
+        if not latest or latest["generation"] != generation:
+            raise RuntimeError("Run replaced during poll")
+        if latest["state"] != "exited":
+            return meta, events, sections, synth, turn
+        meta = latest
+        if meta.get("agentRuntime"):
+            meta, synth, turn = _settle_agent_turn(rdir, meta, [], synthesize_run_state(meta, []))
 
 
 def _block_until_terminal(rdir: Path, start_payload: dict, pretty: bool) -> int:
