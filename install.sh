@@ -7,7 +7,7 @@
 #
 # or pin a version:
 #
-#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.0.4/install.sh | sh
+#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.0.5/install.sh | sh
 #
 # What it does:
 #   1. Detects OS + arch (uname) and selects the matching release tarball.
@@ -35,7 +35,7 @@
 set -eu
 
 # --- Version (stamped by `make release`; default for from-checkout runs) -----
-RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.0.4}"
+RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.0.5}"
 
 REPO="gignit/runner-mcp"
 TOOL="runner-mcp"
@@ -135,16 +135,20 @@ fetch_payload() {
   [ -f "$staging/bin/runner-cli" ] || die "incomplete payload"
   python3 -B "$staging/core/server.py" </dev/null || die "invalid server payload"
   python3 -c 'import sys;print(sys.executable)' > "$staging/python.path"
+  # Only installations with this marker keep all mutable state outside the payload.
+  touch "$staging/.runner-payload"
   previous="$INSTALL_DIR.previous.$$"
+  [ ! -e "$previous" ] && [ ! -L "$previous" ] || die "backup path exists"
   if [ -d "$INSTALL_DIR" ]; then
-    [ ! -e "$previous" ] || die "backup path exists"
     mv "$INSTALL_DIR" "$previous"
   fi
   if ! mv "$staging" "$INSTALL_DIR"; then
     [ ! -d "$previous" ] || mv "$previous" "$INSTALL_DIR"
     die "payload activation failed"
   fi
-  if [ -d "$previous" ]; then
+  if [ -f "$previous/.runner-payload" ] && [ ! -L "$previous" ]; then
+    rm -rf "$previous" || warn "Could not remove previous payload at $previous"
+  elif [ -d "$previous" ]; then
     info "Previous installation retained at $previous"
   fi
 }

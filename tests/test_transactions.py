@@ -19,6 +19,7 @@ from core import (
     lifecycle,
     maintenance,
     polling,
+    queries,
     scoreboard,
     storage,
     supervisor,
@@ -178,6 +179,20 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main([*args, "--cwd", str(self.home)]), 0)
         return json.loads(out.getvalue())
+
+    def test_wait_cannot_match_restarted_output(self):
+        def replace_run(_):
+            storage._atomic_write_json(self.meta, dict(self.before, generation="B"))
+            (self.path / "stdout.log").write_text("READY\n")
+
+        with (
+            patch.object(lifecycle, "run_alive", return_value=True),
+            patch.object(queries, "wait_interval", side_effect=replace_run),
+            self.assertRaisesRegex(RuntimeError, self.rid),
+        ):
+            queries.cmd_wait_for(
+                argparse.Namespace(**vars(self.args), stream="stdout", pattern="READY", ignore_case=False)
+            )
 
     def test_steering_during_wait_points_to_current_run(self):
         def replace_run(_):

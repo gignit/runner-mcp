@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 AGENT = "research_and_code_assistant_agent"
-ROOT = Path(os.environ.get("RUNNER_TEST_ROOT", Path(__file__).resolve().parents[1]))
+ROOT = Path(os.environ.get("RUNNER_TEST_ROOT", Path(__file__).resolve().parents[1])).resolve()
 
 
 class StdioTests(unittest.TestCase):
@@ -130,6 +130,22 @@ class StdioTests(unittest.TestCase):
         self.assertIn("oops", str(data["stderr"]))
         self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
         self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
+
+    def test_restart_keeps_relative_working_directory_across_clients(self):
+        other = self.root / "other"
+        for base, message in [(self.root, "original"), (other, "different")]:
+            folder = base / "app"
+            folder.mkdir(parents=True)
+            (folder / "where.py").write_text(f"print({message!r})")
+        started = self.call("runner_start", cmd=f'"{sys.executable}" where.py', cwd="app")
+        self.assertIn("original", str(started["stdout"]))
+        self.close()
+        self.root = other
+        self.connect()
+        rid = started["runId"]
+        restarted = self.call("runner_restart", runId=rid)
+        self.assertEqual(Path(restarted["runRoot"]), other.parent / ".runner" / rid)
+        self.assertIn("original", str(self.call("runner_status", runId=rid, wait=True)["stdout"]))
 
     def test_detach_restart_kill_and_purge(self):
         data = self.call("runner_start", cmd=self.service(), noScrub=True, blocking=False)
@@ -450,6 +466,37 @@ FAILED test_x.py::test_b - assert 2 == 1
         self.send(dict(id="unknown", method="tools/call", params=dict(name="unknown", arguments={})))
         self.assertEqual(json.loads(self.server.stdout.readline())["error"]["code"], -32602)
 
+    def test_page_explicitly_without_rewinding_other_readers(self):
+        cmd = self.script("""import json
+for n in range(401):
+    print('::run:: ' + json.dumps(dict(v='event', msg=str(n))))
+""")
+        first = self.call("runner_start", cmd=cmd)
+        rid = first["runId"]
+        page = first["delta"]
+        messages = []
+        for cursor in (200, 400, 401):
+            self.assertEqual(page["cursor"], cursor)
+            messages.extend(item["msg"] for item in page["newEvents"])
+            page = self.call("runner_status", runId=rid, since=cursor)["delta"]
+        self.assertEqual(messages, list(map(str, range(401))))
+        self.assertFalse(self.call("runner_status", runId=rid)["delta"]["newEvents"])
+        self.assertEqual(self.call("runner_status", runId=rid, agent="other")["delta"]["cursor"], 200)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS ps timestamps")
+    def test_different_client_timezone_keeps_service_live(self):
+        self.close()
+        self.env["TZ"] = "UTC"
+        self.connect()
+        rid = self.call("runner_start", cmd=self.service(), blocking=False)["runId"]
+        self.jobs.add(rid)
+        self.close()
+        self.env["TZ"] = "America/Phoenix"
+        self.connect()
+        self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
+        self.jobs.remove(rid)
+
     def test_status_accepts_its_own_cursor(self):
         cmd = self.script("""print('::run:: {"v":"event","msg":"ready"}')""")
         start = self.call("runner_start", cmd=cmd)
@@ -481,6 +528,8 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         self.env.pop("RUNNER_MCP_CODEX_BIN", None)
         self.env.pop("RUNNER_MCP_CLAUDE_BIN", None)
         self.connect()
+        workspace = self.root / "workspace"
+        (workspace / ".git").mkdir(parents=True)
         for name in ("opencode", "claude", "codex", "copilot"):
             with self.subTest(agent=name):
                 sid = "ses_fixture" if name == "opencode" else str(uuid.uuid4())
@@ -495,6 +544,10 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 prompt = next((a for a in args if a.startswith("--prompt=")), "") or sys.stdin.read()
 assert "fixture" in prompt
+expected = Path(sys.argv[0]).parent
+if "again" not in prompt:
+    expected /= "workspace"
+assert Path.cwd() == expected, Path.cwd()
 def emit(event):
     print(json.dumps(event))
 reply = "continued" if any(sid in arg for arg in args) else "fresh"
@@ -517,12 +570,20 @@ else:
 """
                 )
                 cli.chmod(0o755)
-                first = self.call(AGENT, agent=name, ask="fixture first", blocking=False)
+                first = self.call(AGENT, agent=name, ask="fixture first", cwd="workspace", blocking=False)
                 rid = first["runId"]
+                self.assertEqual(Path(first["runRoot"]), self.root / ".runner" / rid)
+                self.assertIn(rid, [run["runId"] for run in self.call("runner_list")])
+                self.assertEqual(self.call("runner_list", cwd=str(workspace)), [])
                 reply = self.call(AGENT, runId=rid)
                 self.assertEqual(reply.get("finalReply", {}).get("text"), "fresh", reply)
                 self.assertEqual(reply["agent"]["backendSessionId"], sid)
-                again = self.call(AGENT, runId=rid, ask="fixture again")
+                # A new client without the global index can find the run locally.
+                self.close()
+                self.env["XDG_STATE_HOME"] = str(self.root / ("state-" + name))
+                self.connect()
+                self.assertEqual(self.call("runner_status", runId=rid)["runId"], rid)
+                again = self.call(AGENT, runId=rid, ask="fixture again", cwd=str(self.root))
                 self.assertEqual(again.get("finalReply", {}).get("text"), "continued", again)
                 self.assertEqual(again["agent"]["turn"], 2)
                 self.assertEqual(again["agent"]["backendSessionId"], sid)

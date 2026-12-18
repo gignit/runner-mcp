@@ -13,7 +13,7 @@ Capture the full command before filtering so failures and exit codes survive. Se
 
 For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Reserve `noScrub:true` for deliberate verbatim execution.
 
-The caller's Git root holds `.runner/<runId>/{meta.json,stdout.log,stderr.log}` even when the command runs elsewhere. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
+The caller's Git root holds `.runner/<runId>/{meta.json,stdout.log,stderr.log}` even when commands or agents run elsewhere. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
 ## Test results
 

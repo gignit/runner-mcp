@@ -700,6 +700,12 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
     suppressed_section_events = 0
     suppressed_detail_events = 0
     truncated_events = 0
+    last_delivered = cursor_line
+    split_line = False
+    # Some adapters emit whole files at once. Page their deltas in source
+    # order, keeping section construction in the original adapter order.
+    if len(new_events) > DELTA_EVENT_CAP and parser_used:
+        new_events = sorted(new_events, key=lambda event: event.line_no)
     for ev in new_events:
         # Filter passing/skipping test events from adapters when not verbose
         if (
@@ -737,6 +743,10 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
                 if ev.kind == "section_start" or status_val != "failed":
                     suppressed_section_events += 1
                     continue
+        if len(delta_events) >= DELTA_EVENT_CAP:
+            truncated_events += 1
+            split_line |= ev.line_no == last_delivered
+            continue
         entry: dict[str, Any] = {
             "kind": ev.kind,
             "at": ev.at,
@@ -761,13 +771,11 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
         if verbose:
             entry["lineNo"] = ev.line_no
             entry["raw"] = ev.payload
-        if len(delta_events) >= DELTA_EVENT_CAP:
-            truncated_events += 1
-            continue
         delta_events.append(entry)
+        last_delivered = ev.line_no
 
     return recently_changed, {
-        "cursor": new_cursor_line,
+        "cursor": last_delivered if truncated_events else new_cursor_line,
         "since": cursor_line,
         "newEvents": delta_events,
         "newEventCount": len(delta_events),
@@ -801,7 +809,12 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
         **(
             {
                 "truncatedEvents": truncated_events,
-                "truncatedHint": f"newEvents capped at {DELTA_EVENT_CAP}; {truncated_events} more were dropped. Use since=<cursor> to page, or call runner_section / runner_grep for specific detail.",
+                "truncatedHint": (
+                    f"Multiple events share line {last_delivered}. Use runner_section for omitted details on that line. "
+                    if split_line
+                    else ""
+                )
+                + f"Pass since={last_delivered} to runner_status for later lines.",
             }
             if truncated_events > 0
             else {}

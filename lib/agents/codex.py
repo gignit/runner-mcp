@@ -126,7 +126,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
 def _catalog() -> list[dict[str, Any]]:
     try:
         proc = subprocess.run(
-            [_exe("codex"), "debug", "models"],
+            [_exe(command()[0]), "debug", "models"],
             capture_output=True,
             text=True,
             timeout=60,
@@ -171,6 +171,10 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     return (model in valid, valid)
 
 
+def command() -> list[str]:
+    return [os.environ.get("RUNNER_MCP_CODEX_BIN") or "codex"]
+
+
 def build_cmd(
     prompt_path: Path,
     session_id: str | None,
@@ -183,9 +187,8 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
-    codex_bin = os.environ.get("RUNNER_MCP_CODEX_BIN") or "codex"
     parts = [
-        _sh_quote(codex_bin),
+        _sh_quote(command()[0]),
         "exec",
         "--json",
         "--color",

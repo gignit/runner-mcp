@@ -145,3 +145,34 @@ direct checks alongside that review.
   `RUNNER_MCP_HOME` and `RUNNER_MCP_DEBUG`. The new server runs from its
   registered path and uses its own interpreter. This supports GUI clients
   with sparse environments. The old JSONL dispatch trace is absent.
+
+## 1.0.5 review and cross-project checks
+
+The original server stored commands under the caller and delegated agents
+under the requested working directory. With separate Express and Go Git
+roots, an original Codex run launched from Express into Go appeared only
+in the Go list and TUI. Express could get status by ID while the index
+was intact. With a fresh index that lookup failed.
+
+1.0.4 and the 1.0.5 candidate keep both command and agent records under
+the caller. Codex and Claude ran in Go, retained their session IDs and
+recalled a token after reconnecting from Express. In each case the
+Express list and TUI showed the runs and local status worked with a fresh
+index. On a live session with the installed 1.0.4 tools, each agent also
+started a command in the other's project. Each nested command belonged
+to its immediate caller. Both agents could read the other's result by ID.
+
+- **Execution.** A known backend session directory takes precedence on
+  continuation (`61f7a55`). Otherwise an explicit working directory wins,
+  then the saved directory. New commands save the absolute working directory
+  so restarting from another client cannot reinterpret a relative path.
+- **Waits and process checks.** A pending pattern wait now rejects a match
+  from a replacement run. On macOS PID creation times use the host timezone
+  even when clients have different `TZ` values.
+- **Paging.** On truncation, pass the returned cursor as `since` to fetch
+  later lines. Plain polling keeps its existing reader position. A test
+  adapter can produce more events on one line than fit on a page. The
+  response points to section details when the line cursor cannot separate them.
+- **Installation.** Diagnostics follow backend command overrides. Only an
+  installer-marked program directory is discarded after a successful swap.
+  Older unmarked copies and existing backups remain untouched.

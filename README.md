@@ -42,12 +42,18 @@ clients can reconnect. Go remains confined to the Bubble Tea interface,
 which calls the same Python commands. This keeps process and session policy
 in one place while preserving the existing terminal controls.
 
-Runs live under the Git root in `.runner/`. Ignore this directory in Git.
+Commands and delegated agents keep logs in the calling project's `.runner/`.
+If you delegate from A to B, use `runner_list` and the TUI in A to follow
+the work. The agent runs in B. On continuation a known backend session
+directory takes precedence, followed by an explicit `cwd`, then the saved
+directory. Restarting a command reuses its original execution directory.
 Outside Git, runs live under `$XDG_STATE_HOME/runner-mcp/runs`.
 The SQLite lookup index lives alongside that directory. The default state
 home is `~/.local/state`. Version 1 requires its own run metadata and
 does not import earlier runs. Stop older services before upgrading.
-On POSIX the previous installation is retained in a sibling directory.
+Installers retain unmarked installations in a sibling directory. From 1.0.5,
+the installer marks its program files and removes the replaced payload after
+a successful swap. Existing backups are left alone.
 
 Treat commands and delegated agents as trusted local code. They can write
 files and may run with automatic permissions. Prompts, transcripts and

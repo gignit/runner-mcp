@@ -89,7 +89,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
 MODELS_NOTE = "Advisory Claude Code catalog. Full model IDs are also accepted."
 
 
-def _command() -> list[str]:
+def command() -> list[str]:
     """Prefer the operator's override, then PATH and the native install."""
     for candidate in (os.getenv("RUNNER_MCP_CLAUDE_BIN"), "claude", str(Path.home() / ".local/bin/claude")):
         path = shutil.which(candidate) if candidate else None
@@ -110,7 +110,7 @@ def available_models() -> list[dict]:
     try:
         proc = subprocess.run(
             [
-                *_command(),
+                *command(),
                 "-p",
                 "--verbose",
                 "--input-format",
@@ -176,7 +176,7 @@ def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = Non
     parts = [
         _python_sh(),
         _sh_path(renderer),
-        *(_sh_path(arg) for arg in _command()),
+        *(_sh_path(arg) for arg in command()),
         "-p --verbose --output-format stream-json --dangerously-skip-permissions",
     ]
     if session_id:

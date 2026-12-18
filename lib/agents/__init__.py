@@ -44,6 +44,9 @@ module implements AgentBackend. The three execution methods are
 
 Optionally a runtime module may also expose:
 
+    command() -> list[str]
+        CLI prefix shared by dispatch and diagnostics. Defaults to the plugin name.
+
     available_models() -> list[dict]
         [{"model": id, "description"?: str}, ...] -- what the `models`
         CLI command lists for this backend. Omit when the backend has

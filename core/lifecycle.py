@@ -32,7 +32,8 @@ def process_stamp(pid: int) -> str | int | None:
         ["/bin/ps", "-p", str(pid), "-o", "stat=,lstart="],
         text=True,
         capture_output=True,
-        env=dict(os.environ, LC_ALL="C"),
+        # Use the host timezone, independent of the launching client's TZ.
+        env={"LC_ALL": "C"},
     )
     fields = proc.stdout.strip().split(maxsplit=1)
     return fields[1] if len(fields) == 2 and not fields[0].startswith("Z") else None

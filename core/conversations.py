@@ -44,7 +44,7 @@ def _find_run_wrapping_session(run_root: Path, runtime_name: str, session_id: st
     previous successful adoption or first-turn capture), we point them at
     that existing runId rather than create a parallel duplicate. Two
     runner runs claiming the same backend session is a footgun -- each
-    turn from either would wipe the other's transcript.
+    turn could steer the same session from a different log.
     """
     if not run_root.exists():
         return None
@@ -78,7 +78,7 @@ def _session_project_dir(runtime: Any, session_id: str | None, cwd: str | None) 
 
     Used by continuation turns so they spawn where the session lives.
     None (no session id yet, no find_session hook, session not found, or
-    lookup failure) leaves the caller's cwd in charge, as before.
+    lookup failure) uses an explicit cwd, then the conversation's recorded cwd.
     """
     finder = getattr(runtime, "find_session", None)
     if not session_id or finder is None:
@@ -281,6 +281,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
         )
         return 2
 
+    # Keep delegated work visible in the caller's list and TUI. The
+    # backend can execute in another project without moving the logs.
     run_root = find_run_root(None)
     run_root.mkdir(parents=True, exist_ok=True)
 
@@ -512,7 +514,9 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "generation": uuid.uuid4().hex,
             # The session's own project dir outranks everything, including an
             # explicit --cwd: the backend must run there on every turn.
-            "cwd": (agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or os.getcwd()),
+            "cwd": str(
+                Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").absolute()
+            ),
             "startedAt": started_at,
             "endedAt": None,
             "exitCode": None,
@@ -529,7 +533,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "blockingMode": True,
             "agentRuntime": runtime_name,
             "agentSessionId": backend_session_id,  # may be None on first turn
-            "agentProjectDir": agent_project_dir,  # None => caller's cwd
+            "agentProjectDir": agent_project_dir,
             "agentModel": model_for_turn,  # None => backend default
             "agentTurnCount": turn_count,
             "agentTurnCursors": turn_cursors,

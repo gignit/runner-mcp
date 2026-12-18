@@ -51,9 +51,13 @@ def find_session(session_id: str, cwd: str | None = None) -> dict | None:
     }
 
 
+def command() -> list[str]:
+    return [os.environ.get("RUNNER_MCP_COPILOT_BIN") or "copilot"]
+
+
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
     parts = [
-        _sh_quote(os.environ.get("RUNNER_MCP_COPILOT_BIN") or "copilot"),
+        _sh_quote(command()[0]),
         "--output-format json --stream off --no-ask-user --allow-all-tools",
     ]
     if session_id:

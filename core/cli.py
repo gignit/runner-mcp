@@ -263,8 +263,10 @@ def diagnostics(args):
     details = {}
     for name in agents.names():
         backend = agents.get(name)
+        command = getattr(backend, "command", None)
+        executable = command()[0] if command else name
         details[name] = dict(
-            executable=shutil.which(name), loaded=backend is not None, error=agents.errors.get(name)
+            executable=shutil.which(executable), loaded=backend is not None, error=agents.errors.get(name)
         )
     print(
         json.dumps(

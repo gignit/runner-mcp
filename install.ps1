@@ -31,7 +31,7 @@
 param(
     [switch]$Uninstall,
     [switch]$Yes,
-    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.0.4" }),
+    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.0.5" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
     [switch]$NoRegister
 )
@@ -149,9 +149,7 @@ function Get-Payload($platform, $work) {
     return $zipPath
 }
 
-# Replace only the payload folders, so the global run index and runs stored in
-# the install dir survive an upgrade. A running runner-cli.exe cannot be
-# overwritten on Windows, but it can be renamed: move it aside first.
+# Windows permits renaming a running runner-cli.exe before replacement.
 function Move-Aside($exe) {
     if (Test-Path $exe) { Rename-Item $exe ((Split-Path $exe -Leaf) + ".old-" + [DateTime]::Now.Ticks) }
 }
@@ -169,13 +167,21 @@ function Install-Payload($zipPath, $work) {
     & $script:PythonBin (Join-Path $next "core\runner_core.py") diagnostics
     if ($LASTEXITCODE -ne 0) { Die "Invalid staged payload" }
     if (Test-Path $PathMarker) { Copy-Item $PathMarker $next }
+    [IO.File]::WriteAllText((Join-Path $next "python.path"), $script:PythonBin)
+    New-Item -ItemType File -Path (Join-Path $next ".runner-payload") | Out-Null
     if (Test-Path $InstallDir) { Move-Item $InstallDir $prior }
     try { Move-Item $next $InstallDir }
     catch {
         if (Test-Path $prior) { Move-Item $prior $InstallDir }
         throw
     }
-    [IO.File]::WriteAllText((Join-Path $InstallDir "python.path"), $script:PythonBin)
+    if (Test-Path (Join-Path $prior ".runner-payload") -PathType Leaf) {
+        if (-not ((Get-Item -LiteralPath $prior).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $prior -Recurse -Force -ErrorAction Continue
+        }
+    } elseif (Test-Path $prior) {
+        Info "Previous installation retained at $prior"
+    }
     Ok "Installed to $InstallDir"
 }
 

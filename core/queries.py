@@ -12,6 +12,7 @@ from typing import Any
 from .lifecycle import synthesize_run_state
 from .logs import _read_last_lines, _read_line_range
 from .parsing import _read_log_line, build_sections, parse_events
+from .polling import _replaced
 from .response import _section_to_dict
 from .search import _detect_endpoints, _run_grep
 from .settings import (
@@ -181,6 +182,11 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
     started_at = time.monotonic()
     poll_sec = 0.25
 
+    # An inode change may mean log rotation or a new run under the same ID.
+    # Only the original generation can satisfy this wait.
+    generation = (_read_json(rdir / FILE_META) or {}).get("generation")
+    if not generation:
+        raise ValueError("Run no longer available")
     positions = {}
 
     def scan() -> dict[str, Any] | None:
@@ -225,10 +231,12 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
     match: dict[str, Any] | None = None
     while True:
         match = scan()
+        meta = _read_json(rdir / FILE_META) or {}
+        if meta.get("generation") != generation:
+            raise _replaced(rdir)
         if match is not None:
             outcome = "matched"
             break
-        meta = _read_json(rdir / FILE_META, default={}) or {}
         synth = synthesize_run_state(meta, [])
         if synth["state"] == "exited":
             match = scan()
@@ -303,6 +311,8 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
                 f"waiting, or runner_kill to actually stop it."
             )
 
+    if (_read_json(rdir / FILE_META) or {}).get("generation") != generation:
+        raise _replaced(rdir)
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0
 

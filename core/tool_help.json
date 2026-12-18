@@ -48,7 +48,7 @@
       "ask": "Prompt for this turn.",
       "runId": "Runner ID or native session ID with ask to adopt in its original project. Specify agent if ambiguous.",
       "model": "Only override at operator request. Otherwise retain the conversation model.",
-      "cwd": "Initial working directory.",
+      "cwd": "Execution directory unless the backend owns one. Logs stay in the caller's project.",
       "listModels": "List models. Only agent may accompany this flag.",
       "blocking": "Default true. False returns a runId immediately."
     }

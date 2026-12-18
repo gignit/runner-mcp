@@ -73,6 +73,24 @@ class InstallerTests(unittest.TestCase):
                 )
             )
 
+    def test_diagnostics_use_backend_launchers_on_sparse_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / ".local/bin"
+            folder.mkdir(parents=True)
+            env = dict(HOME=td, PATH="/empty")
+            for name in ("claude", "codex", "copilot"):
+                path = folder / name
+                path.touch(mode=0o755)
+                if name != "claude":
+                    env[f"RUNNER_MCP_{name.upper()}_BIN"] = str(path)
+            out = subprocess.check_output(
+                [sys.executable, str(SCRIPT.with_name("runner_core.py")), "diagnostics"], env=env
+            )
+            details = json.loads(out)["agents"]
+            for name in ("claude", "codex", "copilot"):
+                self.assertEqual(details[name]["executable"], str(folder / name))
+            self.assertIsNone(details["opencode"]["executable"])
+
     def test_path_detection_and_custom_configuration(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)

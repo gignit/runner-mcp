@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from .commands import (
@@ -111,7 +111,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         "name": name,
         "description": description,
         "cmd": cmd_to_run,
-        "cwd": args.cwd or os.getcwd(),
+        "cwd": str(Path(args.cwd or ".").absolute()),
         "startedAt": started_at,
         "endedAt": None,
         "exitCode": None,
@@ -132,7 +132,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     }
     _atomic_write_json(rdir / FILE_META, meta)
 
-    pid = _spawn_into(rdir, cmd_to_run, args.cwd, name, run_id)
+    pid = _spawn_into(rdir, cmd_to_run, meta["cwd"], name, run_id)
     if pid < 0:
         print(json.dumps({"error": "spawn failed"}), file=sys.stderr)
         return 1

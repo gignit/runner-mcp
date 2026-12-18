@@ -144,7 +144,7 @@ def _block_until_terminal(rdir: Path, start_payload: dict, pretty: bool) -> int:
         synth=synth,
         new_events=events,
         cursor_line=0,
-        new_cursor_line=events[-1].line_no if events else 0,
+        new_cursor_line=max((event.line_no for event in events), default=0),
         new_stderr_count=_count_lines(rdir / FILE_STDERR),
         rdir=rdir,
         verbose=False,
@@ -252,7 +252,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         # Record updated cursor for next time
         # Another poll for this reader can finish with a newer snapshot
         # while we're waiting for the lock. Replay affects this response only.
-        new_cursor_line = max(agent_state["lastEventLine"], events[-1].line_no if events else 0)
+        new_cursor_line = max(
+            agent_state["lastEventLine"], max((event.line_no for event in events), default=0)
+        )
         agent_state["lastEventLine"] = new_cursor_line
         agent_state["lastCalledAt"] = int(time.time())
         # stderr line tracking
