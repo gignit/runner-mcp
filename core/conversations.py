@@ -498,8 +498,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "startedAt": started_at,
             "stdoutByte": _file_size(rdir / FILE_STDOUT),
             "stderrByte": _file_size(rdir / FILE_STDERR),
-            "stdoutLine": _count_lines(rdir / FILE_STDOUT),
-            "stderrLine": _count_lines(rdir / FILE_STDERR),
+            "stdoutLine": _count_lines(rdir / FILE_STDOUT, include_partial=False),
+            "stderrLine": _count_lines(rdir / FILE_STDERR, include_partial=False),
         }
         turn_cursors = prior_cursors + [new_cursor]
 
@@ -546,9 +546,6 @@ def cmd_agent(args: argparse.Namespace) -> int:
             publish_run(rdir, new_meta, origin)
 
     pid = _spawn_into(rdir, cmd_to_run, new_meta["cwd"], name, run_id)
-    if pid < 0:
-        print(json.dumps({"error": "spawn failed"}), file=sys.stderr)
-        return 1
 
     start_payload: dict[str, Any] = {
         "runId": run_id,
@@ -565,9 +562,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "model": model_for_turn,  # None => backend default
             # Where the sub-agent process actually runs. Differs from
             # the caller's cwd when adopting a backend session that
-            # belongs to another project -- the run itself still lives
-            # in the active project's run root, so it stays visible to
-            # this agent.
+            # belongs to another project. The origin holds a reference.
             "cwd": new_meta["cwd"],
         },
     }

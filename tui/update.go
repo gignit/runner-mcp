@@ -53,12 +53,12 @@ func readLogTail(path string) (string, error) {
 			return "", err
 		}
 	}
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, min(size, logTailCapBytes)))
 	if err != nil {
 		return "", err
 	}
 	if size > logTailCapBytes {
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 && i+1 < len(data) {
 			data = data[i+1:]
 		}
 		return fmt.Sprintf("[showing last %d KB of %d KB]\n%s", len(data)/1024, size/1024, data), nil

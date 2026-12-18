@@ -95,7 +95,7 @@ func (m model) renderHeader() string {
 			parts = append(parts, mutedStyle.Render(fmt.Sprintf("pid %d", job.PID)))
 		}
 		if len(job.Endpoints) > 0 {
-			parts = append(parts, endpointStyle.Render(strings.Join(job.Endpoints, "  ")))
+			parts = append(parts, endpointStyle.Render(singleLine(strings.Join(job.Endpoints, "  "))))
 		}
 		if job.Description != "" {
 			parts = append(parts, mutedStyle.Render(trimMiddle(job.Description, 50)))
@@ -127,12 +127,6 @@ func (m model) panelToggles() []struct {
 	}
 }
 
-// headerToggleBar renders the clickable panel-toggle button bar and returns
-// the rects each button occupies on screen. The header is drawn with top
-// padding 1 and left padding 1, and the bar is the third content line, so
-// buttons live at screen y=3 with x starting at 1. Active panels use
-// chipStyle (highlighted); inactive ones use mutedToggleStyle (disabled
-// look). Keeping render and rect math in one place keeps hit-testing exact.
 // headerToggleBar renders the panel open/close buttons (Jobs|Input|Stdout|
 // Stderr) and returns the rendered string plus the clickable screen rects for
 // each button. The bar is RIGHT-JUSTIFIED to the top-right corner of the
@@ -335,7 +329,7 @@ func (m model) renderFooter() string {
 		}
 	}
 
-	statusLine := m.statusText
+	statusLine := singleLine(m.statusText)
 	if statusLine == "" {
 		statusLine = "Tab cycles actions. Enter runs the selected action. Mouse wheel scrolls panes. Drag divider or [ ] resizes output split."
 	}

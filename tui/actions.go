@@ -88,7 +88,7 @@ func buildActions() []appAction {
 			PromptLabel: "Filter",
 			Placeholder: "success, failed, olderThan=3600, runId=<id>, or blank",
 			Description: "Remove terminal run directories in this project scope, optionally filtered by result, age, or an explicit runId.",
-			Warning:     "⚠ Purge deletes run history and log scrollback from disk. Bulk removes local history and references only. A run ID deletes that run.",
+			Warning:     "⚠ Bulk purge clears local history and references. All non-Git folders share history. A run ID deletes that run.",
 			Fields: []fieldSpec{
 				enumField("mode", "Mode", false, "terminal", "terminal", "success", "failed", "older-than", "run-id"),
 				textField("value", "Value", false, "seconds for older-than, runId for run-id"),

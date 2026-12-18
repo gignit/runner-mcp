@@ -10,9 +10,13 @@ def main() -> None:
         sys.stderr.flush()
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(event, dict) and event.get("type") == "assistant.message":
+        if (
+            isinstance(event, dict)
+            and event.get("type") == "assistant.message"
+            and isinstance(event.get("data"), dict)
+        ):
             text = event.get("data", {}).get("content")
             if isinstance(text, str) and text.strip():
                 print(text.rstrip(), flush=True)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import sqlite3
 import struct
@@ -10,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .capture import write_chunk
 from .lifecycle import process_stamp
 from .parsing import build_sections, parse_events
 from .settings import (
@@ -78,13 +80,15 @@ def _spawn_into(rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str) -
     deadline = time.monotonic() + (15 if IS_WINDOWS else 10)
     while time.monotonic() < deadline:
         current = _read_json(meta_path) or {}
-        if current.get("state") != "starting":
-            return current.get("pid") or -1
-        if not IS_WINDOWS and child.poll() is not None:
-            latest = update_run(
+        if current.get("state") == "starting" and not IS_WINDOWS and child.poll() is not None:
+            current = update_run(
                 rdir, current, state="exited", result="failed", exitCode=-1, endedAt=int(time.time())
             )
-            return latest.get("pid") or -1
+        if current.get("state") != "starting":
+            if current.get("pid"):
+                return current["pid"]
+            reason = current.get("fatalMsg") or "supervisor exited before publishing a PID"
+            raise RuntimeError(f"Launch failed for {run_id}: {reason}")
         time.sleep(0.025)
     raise RuntimeError(f"Startup pending for {run_id}, check status before retrying")
 
@@ -193,7 +197,9 @@ def _supervise_posix(rdir: Path) -> int:
         for fd in ready:
             try:
                 chunk = os.read(fd, 65536)
-            except OSError:
+            except OSError as exc:
+                if exc.errno != errno.EIO:
+                    capture_error = str(exc)
                 # PTY master read raises EIO when the slave side has fully
                 # closed -- treat as EOF for this stream.
                 chunk = b""
@@ -202,21 +208,22 @@ def _supervise_posix(rdir: Path) -> int:
                 open_masters.pop(fd).close()
                 continue
             try:
-                if open_masters[fd].write(chunk) != len(chunk):
-                    capture_error = "Short write to log"
+                write_chunk(open_masters[fd], chunk)
             except OSError as exc:
                 capture_error = str(exc)
 
     rc = proc.wait()
-    if capture_error:
-        update_run(rdir, meta, fatalMsg=capture_error)
-        rc = rc or 1
-    _finalize_run(meta_path, stdout_path, rc, meta, pid=proc.pid)
+    _finalize_run(meta_path, stdout_path, rc, meta, pid=proc.pid, capture_error=capture_error)
     return 0
 
 
 def _finalize_run(
-    meta_path: Path, stdout_path: Path, rc: int, meta: dict[str, Any], pid: int | None = None
+    meta_path: Path,
+    stdout_path: Path,
+    rc: int,
+    meta: dict[str, Any],
+    pid: int | None = None,
+    capture_error: str | None = None,
 ) -> None:
     """Record a finished run: exit code, end time, and success/failed result
     (failed on a non-zero exit, a failed section, or a section left open).
@@ -254,7 +261,9 @@ def _finalize_run(
         meta["endedAt"] = ended_at
         meta["exitCode"] = rc
         meta["state"] = "exited"
-        if rc != 0 or any_failed:
+        if capture_error:
+            meta["fatalMsg"] = f"Log capture failed: {capture_error}"
+        if rc != 0 or any_failed or capture_error:
             meta["result"] = "failed"
         else:
             meta["result"] = "success"
@@ -264,23 +273,25 @@ def _finalize_run(
 def cmd_supervise(args: argparse.Namespace) -> int:
     """Run the detached command, capture both streams and finalize metadata."""
     rdir = Path(args.run_dir)
-    if not IS_WINDOWS:
-        current = _read_json(rdir / FILE_META)
-        if not current or current["state"] != "starting":
-            raise ValueError("Run is not awaiting startup")
-        try:
-            return _supervise_posix(rdir)
-        except OSError as exc:
-            update_run(
-                rdir,
-                current,
-                state="exited",
-                exitCode=-1,
-                endedAt=int(time.time()),
-                result="failed",
-                fatalMsg=str(exc),
-            )
-            return 1
+    current = _read_json(rdir / FILE_META)
+    if not current or current["state"] != "starting":
+        raise ValueError("Run is not awaiting startup")
+    try:
+        return _supervise_windows(rdir) if IS_WINDOWS else _supervise_posix(rdir)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        update_run(
+            rdir,
+            current,
+            state="exited",
+            exitCode=-1,
+            endedAt=int(time.time()),
+            result="failed",
+            fatalMsg=str(exc),
+        )
+        return 1
+
+
+def _supervise_windows(rdir: Path) -> int:
     meta_path = rdir / FILE_META
     stdout_path = rdir / FILE_STDOUT
     stderr_path = rdir / FILE_STDERR
@@ -305,8 +316,13 @@ def cmd_supervise(args: argparse.Namespace) -> int:
 
     job_name = f"Local\\runner-mcp-{run_id}-{os.getpid()}"
     job = _win.create_own_job(job_name)
-    kind, exe = _win.resolve_shell()
     meta = _read_json(meta_path) or {}
+    if meta.get("agentRuntime"):
+        # Windows agent plugins build a direct Python command line.
+        kind, exe, argv = "direct", sys.executable, spec["cmd"]
+    else:
+        kind, exe = _win.resolve_shell()
+        argv = _win.shell_argv(kind, exe, spec["cmd"])
     meta["supervisorPid"] = os.getpid()
     meta["jobName"] = job_name if job else None
     meta["shell"] = kind
@@ -329,14 +345,13 @@ def cmd_supervise(args: argparse.Namespace) -> int:
             rdir, meta, pid=proc.pid, pidCreatedAt=_win.process_create_time(proc.pid), state="running"
         )
 
-    rc = _win.run_child(
-        _win.shell_argv(kind, exe, spec["cmd"]), spec.get("cwd"), env, stdout_path, stderr_path, on_started
-    )
+    rc, capture_error = _win.run_child(argv, spec.get("cwd"), env, stdout_path, stderr_path, on_started)
     _finalize_run(
         meta_path,
         stdout_path,
         rc,
         meta,
-        pid=started_pid[0] if started_pid else None,
+        pid=started_pid[0],
+        capture_error=capture_error,
     )
     return 0

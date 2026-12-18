@@ -31,10 +31,9 @@ when os.name == "nt":
   two ptys (line buffering)     two pipes pumped by threads (ConPTY gives a
                                 process ONE console, which would merge
                                 stdout and stderr and inject VT repaints).
-  /bin/bash                     Git Bash (never System32\\bash.exe, which is
-                                WSL), so command gating, .runner/scripts/*.sh
-                                and runnerlog.sh behave exactly as on
-                                macOS/Linux. RUNNER_SHELL overrides it
+  /bin/bash                     Git Bash when installed, else PowerShell or
+                                cmd. Agents launch directly. For commands,
+                                RUNNER_SHELL overrides the default
                                 (bash | pwsh | powershell | cmd | a path).
 
 Only imported on Windows. Standard library only (ctypes).
@@ -52,6 +51,8 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any
+
+from .capture import pump_pipe
 
 # -----------------------------------------------------------------------------
 # Win32 API
@@ -383,26 +384,6 @@ def read_spec(rdir: Path) -> dict[str, Any]:
     return spec
 
 
-def _pump(src, dst) -> None:
-    fd = src.fileno()
-    while True:
-        try:
-            chunk = os.read(fd, 65536)
-        except OSError:
-            chunk = b""
-        if not chunk:
-            break
-        try:
-            dst.write(chunk)
-            dst.flush()
-        except Exception:
-            pass
-    try:
-        src.close()
-    except Exception:
-        pass
-
-
 def run_child(
     argv: list[str] | str,
     cwd: str | None,
@@ -410,13 +391,10 @@ def run_child(
     stdout_path: Path,
     stderr_path: Path,
     on_started,
-) -> int:
-    """Run the command with both streams piped into the log files, live.
-    `on_started(proc)` is called once the child exists. Returns the exit code.
-    """
-    out_log = open(str(stdout_path), "ab", buffering=0)
-    err_log = open(str(stderr_path), "ab", buffering=0)
-    try:
+) -> tuple[int, str | None]:
+    """Return the child exit code and any pipe or log error separately."""
+    errors: list[str] = []
+    with stdout_path.open("ab", buffering=0) as out_log, stderr_path.open("ab", buffering=0) as err_log:
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.DEVNULL,
@@ -426,21 +404,13 @@ def run_child(
             env=env,
             bufsize=0,
         )
-    except OSError as e:
-        err_log.write(f"runner: failed to start command: {e}\n".encode("utf-8"))
-        out_log.close()
-        err_log.close()
-        return 127
-    on_started(proc)
-    threads = [
-        threading.Thread(target=_pump, args=(proc.stdout, out_log), daemon=True),
-        threading.Thread(target=_pump, args=(proc.stderr, err_log), daemon=True),
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    rc = proc.wait()
-    out_log.close()
-    err_log.close()
-    return rc
+        on_started(proc)
+        threads = [
+            threading.Thread(target=pump_pipe, args=(proc.stdout, out_log, errors)),
+            threading.Thread(target=pump_pipe, args=(proc.stderr, err_log, errors)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return proc.wait(), "; ".join(errors) or None

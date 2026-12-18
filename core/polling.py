@@ -137,7 +137,10 @@ def _tracker_path(rdir: Path) -> Path:
 
 
 def _load_tracker(rdir: Path) -> dict[str, Any]:
-    return _read_json(_tracker_path(rdir), default={"agents": {}}) or {"agents": {}}
+    tracker = _read_json(_tracker_path(rdir))
+    if not isinstance(tracker, dict) or not isinstance(tracker.get("agents"), dict):
+        return {"agents": {}}
+    return tracker
 
 
 def _save_tracker(rdir: Path, tracker: dict[str, Any]) -> None:
@@ -206,15 +209,17 @@ def cmd_status(args: argparse.Namespace) -> int:
         readers = tracker["agents"]
         viewer = project_root()
         if viewer != rdir.parent:
-            readers = tracker.setdefault("remoteReaders", {}).setdefault(str(viewer), {})
-        agent_state = readers.get(
-            agent_id,
-            {
-                "lastEventLine": 0,
-                "lastStderrLine": 0,
-                "lastCalledAt": None,
-            },
-        )
+            if not isinstance(tracker.get("remoteReaders"), dict):
+                tracker["remoteReaders"] = {}
+            remote = tracker["remoteReaders"]
+            if not isinstance(remote.get(str(viewer)), dict):
+                remote[str(viewer)] = {}
+            readers = remote[str(viewer)]
+        agent_state = readers.get(agent_id)
+        if not isinstance(agent_state, dict) or not all(
+            type(agent_state.get(key)) is int for key in ("lastEventLine", "lastStderrLine")
+        ):
+            agent_state = {"lastEventLine": 0, "lastStderrLine": 0}
 
         # If agent supplied an explicit `since` cursor, prefer that
         cursor_line = agent_state["lastEventLine"]

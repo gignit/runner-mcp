@@ -118,9 +118,6 @@ def cmd_start(args: argparse.Namespace) -> int:
         publish_run(rdir, meta, origin)
 
     pid = _spawn_into(rdir, cmd_to_run, meta["cwd"], name, run_id)
-    if pid < 0:
-        print(json.dumps({"error": "spawn failed"}), file=sys.stderr)
-        return 1
 
     blocking = bool(getattr(args, "blocking", False))
     start_payload: dict[str, Any] = {
@@ -220,9 +217,6 @@ def cmd_restart(args: argparse.Namespace) -> int:
         _atomic_write_json(rdir / FILE_META, new_meta)
 
     new_pid = _spawn_into(rdir, cmd, cwd, name, run_id)
-    if new_pid < 0:
-        print(json.dumps({"error": "respawn failed"}), file=sys.stderr)
-        return 1
 
     payload = {
         "runId": run_id,

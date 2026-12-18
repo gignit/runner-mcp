@@ -41,7 +41,7 @@
   ],
   "runner_list": ["Find project runs newest first, including health, endpoints, restart count and agent turn state. Check stalled and processLingering before intervening.", {"name": "Regex or substring."}],
   "runner_kill": ["Stop the process group immediately. Check killed. For agents this cancels the turn and preserves a captured session for continuation.", {}],
-  "runner_purge": ["Remove completed history. Bulk deletes eligible local runs and local references, keeping remote logs. A runId deletes the completed run and its reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
+  "runner_purge": ["Remove completed history. Outside Git, all non-Git directories share history. Bulk deletes eligible local runs and local references, keeping remote logs. A runId deletes the completed run and its reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
   "research_and_code_assistant_agent": [
     "Delegate work. Send ask to start, runId alone to poll, runId plus ask to interrupt and redirect or continue. Read finalReply.text when terminal. Use blocking:false for parallel work.",
     {

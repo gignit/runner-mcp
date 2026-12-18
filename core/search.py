@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import sys
+from collections import deque
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,7 @@ def _run_grep(
     ignore_case: bool = False,
     line_bounds: dict[str, tuple[int, int]] | None = None,
     turn_lookup: list[dict[str, Any]] | None = None,
+    byte_starts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Search stdout.log and/or stderr.log for a regex pattern.
 
@@ -27,16 +31,18 @@ def _run_grep(
     helper from cmd_status / cmd_section / runner_start blocking response.
 
     line_bounds (optional): {stream_name: (line_start_0indexed, line_end_exclusive)}.
-        When present, lines OUTSIDE the bounds for that stream are still
-        searched -- but matches outside the bounds are dropped. This keeps
-        before/after context working correctly across the boundary (we can
-        still pull `b` lines before the first in-bounds line, etc.).
+        Only match inside the range, but include surrounding context across its edges.
+
+    byte_starts (optional): seek to a turn anchor before reading. This keeps
+        even an interrupted partial line from leaking into the next turn.
 
     turn_lookup (optional): the agentTurnCursors array. When provided,
         each match gets a `turn: <N>` field based on which turn's cursor
         range contains its lineNo. Used when callers pass --all-turns
         so the agent can tell which turn produced each hit.
     """
+    if not (0 <= a < sys.maxsize and 0 <= b <= sys.maxsize and limit >= 0):
+        raise ValueError("Expected nonnegative grep limit and context within platform range")
     flags = re.IGNORECASE if ignore_case else 0
     try:
         rx = re.compile(pattern, flags)
@@ -51,7 +57,6 @@ def _run_grep(
 
     matches: list[dict[str, Any]] = []
     total_matches = 0
-    truncated = False
 
     def _turn_of(stream_name: str, line_no_1: int) -> int | None:
         """Resolve a 1-indexed line number to its turn, via the cursor list."""
@@ -75,47 +80,42 @@ def _run_grep(
         return int(turn_v) if isinstance(turn_v, (int, str)) else None
 
     for stream_name, path in streams:
-        if not path.exists():
-            continue
+        start, end = (line_bounds or {}).get(stream_name, (0, sys.maxsize))
         try:
-            with path.open("r", encoding="utf-8", errors="replace") as f:
-                lines = [_read_log_line(l) for l in f.readlines()]
+            with path.open(encoding="utf-8", errors="replace") as f:
+                # Keep one rolling context window, even when a service has huge logs.
+                byte_start = (byte_starts or {}).get(stream_name, 0)
+                if byte_start:
+                    f.seek(byte_start)
+                lines = map(_read_log_line, f)
+                previous = deque(maxlen=b)
+                window = deque(islice(lines, a + 1))
+                i = start if byte_start else 0
+                while window and i < end:
+                    line = window.popleft()
+                    if i >= start and rx.search(line):
+                        total_matches += 1
+                        if len(matches) < limit:
+                            entry = {"stream": stream_name, "lineNo": i + 1, "line": line}
+                            if previous or window:
+                                entry["context"] = {"before": list(previous), "after": list(window)}
+                            turn = _turn_of(stream_name, i + 1)
+                            if turn is not None:
+                                entry["turn"] = turn
+                            matches.append(entry)
+                    previous.append(line)
+                    following = next(lines, None)
+                    if following is not None:
+                        window.append(following)
+                    i += 1
         except OSError:
             continue
-        # Determine bounds for THIS stream
-        bound = (line_bounds or {}).get(stream_name)
-        b_start = bound[0] if bound else 0
-        b_end = bound[1] if bound else len(lines)
-        if b_end > len(lines):
-            b_end = len(lines)
-        for i, line in enumerate(lines):
-            if rx.search(line):
-                # In-bounds check: line index i is 0-indexed
-                if i < b_start or i >= b_end:
-                    continue
-                total_matches += 1
-                if len(matches) >= limit:
-                    truncated = True
-                    continue
-                before = lines[max(0, i - b) : i] if b > 0 else []
-                after = lines[i + 1 : i + 1 + a] if a > 0 else []
-                entry: dict[str, Any] = {
-                    "stream": stream_name,
-                    "lineNo": i + 1,
-                    "line": line,
-                }
-                if before or after:
-                    entry["context"] = {"before": before, "after": after}
-                t = _turn_of(stream_name, i + 1)
-                if t is not None:
-                    entry["turn"] = t
-                matches.append(entry)
 
     return {
         "pattern": pattern,
         "matches": matches,
         "totalMatches": total_matches,
-        "truncated": truncated,
+        "truncated": total_matches > len(matches),
     }
 
 

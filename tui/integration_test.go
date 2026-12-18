@@ -62,7 +62,7 @@ func testRunnerClient(t *testing.T, remote bool) {
 	script := `import sys, time
 print('::run:: {"v":"event","msg":"fresh"}')
 print('READY http://localhost:8123', flush=True)
-print('warning', file=sys.stderr, flush=True)
+print('--flag warning', file=sys.stderr, flush=True)
 time.sleep(60)
 `
 	executionDir := dir
@@ -114,6 +114,10 @@ time.sleep(60)
 	_, filter := do("grep", map[string]string{"pattern": "ready|warning", "ignoreCase": "true", "before": "1"})
 	if filter.stdoutMatches != 1 || filter.stderrMatches != 1 || !strings.Contains(filter.stdout, "fresh") {
 		t.Fatal(filter)
+	}
+	_, filter = do("grep", map[string]string{"pattern": "--flag"})
+	if filter.stderrMatches != 1 {
+		t.Fatal("missing leading-dash match")
 	}
 	raw, _ = do("status", map[string]string{"grep": "warning"})
 	if !strings.Contains(raw, "warning") {
@@ -237,5 +241,40 @@ func TestPurgePartialReportOpensModal(t *testing.T) {
 	result := next.(model)
 	if !result.statusErr || !result.modalOpen || !strings.Contains(result.modalVP.View(), "locked") {
 		t.Fatal("missing purge error details", result.statusText)
+	}
+}
+
+func TestResultWindowBlocksUnderlyingAction(t *testing.T) {
+	m := newModel(".", "")
+	m.modalOpen = true
+	m.jobs = []runSummary{{RunID: "job", State: "running"}}
+	m.selectedIdx = 0
+	for i, action := range m.actions {
+		if action.Command == "restart" {
+			m.actionIdx = i
+		}
+	}
+	next, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil || next.(model).busy || !next.(model).modalOpen {
+		t.Fatal("Enter on a result should not repeat a restart")
+	}
+}
+
+func TestLogTailWithOneLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stdout.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", logTailCapBytes)+"finish\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if tail, err := readLogTail(path); err != nil || !strings.HasSuffix(tail, "finish\n") {
+		t.Fatal("lost the only line", err)
+	}
+}
+
+func TestJobRowStaysOnOneLine(t *testing.T) {
+	m := newModel(".", "")
+	m.jobsVP.Width = 30
+	row := m.renderJobLine(0, runSummary{Name: "build\n\x1b[31m測試測試測試測試測試測試測試測試測試", State: "running"})
+	if strings.ContainsAny(row, "\r\n") || !strings.Contains(row, "build") {
+		t.Fatalf("invalid row %q", row)
 	}
 }

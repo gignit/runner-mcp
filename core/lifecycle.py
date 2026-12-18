@@ -30,8 +30,8 @@ def process_stamp(pid: int) -> str | int | None:
         return _win.process_create_time(pid)
     if sys.platform.startswith("linux"):
         try:
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            return None if fields[0] == "Z" else fields[19]
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+            return None if fields[0] == b"Z" else fields[19].decode("ascii")
         except (FileNotFoundError, ProcessLookupError):
             return None
     proc = subprocess.run(

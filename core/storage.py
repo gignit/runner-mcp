@@ -39,6 +39,17 @@ def project_root(cwd: Path | None = None) -> Path:
     return RUNNER_GLOBAL
 
 
+def scope_root(cwd: str | None) -> Path:
+    """An explicit list/purge scope must exist before we walk its ancestors."""
+    if cwd is None:
+        return find_run_root()
+    if not cwd.strip():
+        raise ValueError("cwd must be an existing directory")
+    directory = Path(cwd)
+    check_cwd(directory)
+    return find_run_root(directory)
+
+
 def find_run_root(cwd: Path | None = None) -> Path:
     root = project_root(cwd)
     if root.is_symlink():
@@ -152,7 +163,12 @@ def owned_metadata(path: Path, run_id: str) -> dict | None:
         isinstance(meta, dict)
         and meta.get("runId") == run_id
         and meta.get("runRoot") == str(path)
-        and bool(meta.get("generation"))
+        and isinstance(meta.get("generation"), str)
+        and meta["generation"]
+        and meta.get("state") in ("starting", "running", "exited")
+        and isinstance(meta.get("name", ""), str)
+        and all(type(meta.get(key)) in (int, type(None)) for key in ("pid", "supervisorPid", "endedAt"))
+        and type(meta.get("startedAt", 0)) is int
     ):
         return meta
     return None

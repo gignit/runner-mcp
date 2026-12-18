@@ -14,13 +14,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import (
+    capture,
     cli,
+    commands,
     execution,
     lifecycle,
+    logs,
     maintenance,
     polling,
     queries,
+    response,
     scoreboard,
+    search,
     storage,
     supervisor,
 )
@@ -70,6 +75,67 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(record["state"], "exited")
                 self.assertEqual(record["result"], "failed")
                 self.assertEqual(record["fatalMsg"], str(error))
+
+    def test_pipe_capture_partial_write_and_failure(self):
+        class ShortWriter(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:9])
+
+        log = ShortWriter()
+        errors = []
+        capture.pump_pipe(io.BytesIO(b"hello world" * 500), log, errors)
+        self.assertEqual(log.getvalue(), b"hello world" * 500)
+        self.assertFalse(errors)
+        with patch.object(log, "write", return_value=0) as write:
+            capture.pump_pipe(io.BytesIO(b"x" * 70000), log, errors)
+            self.assertEqual(write.call_count, 2)
+        self.assertEqual(len(errors), 1)
+        supervisor._finalize_run(
+            self.meta, self.path / "stdout.log", 0, self.before, capture_error=errors[0]
+        )
+        record = json.loads(self.meta.read_text())
+        self.assertEqual((record["result"], record["exitCode"]), ("failed", 0))
+        self.assertIn("capture failed", record["fatalMsg"])
+
+    def test_corrupt_entry_and_reader_do_not_block_healthy_history(self):
+        storage._atomic_write_json(self.meta, dict(self.before, state="exited", exitCode=0, pid=0))
+        bad = self.path.parent / storage.gen_run_id()
+        bad.mkdir()
+        storage._atomic_write_json(
+            bad / "meta.json", dict(self.before, runId=bad.name, runRoot=str(bad), pid="bad")
+        )
+        self.assertEqual([r["runId"] for r in self.command("list")], [self.rid])
+        storage._atomic_write_json(self.path / "tracker.json", {"agents": {"default": {}}})
+        self.assertEqual(self.command("status", "--run-id", self.rid)["delta"]["cursor"], 0)
+        self.command("purge")
+        self.assertTrue(bad.is_dir())
+
+    def test_gate_does_not_escape_single_quote_in_literal(self):
+        self.assertTrue(commands.analyze_command(r"printf '%s' '\' && echo ok")["shouldGate"])
+
+    def test_warning_and_streaming_grep_use_absolute_lines(self):
+        log = self.path / "stdout.log"
+        log.write_bytes(
+            b"x" * 65535 + b"\r\n" + b"rest\r" * 8 + b".\n" * 530000 + b"begin\nERROR one\nERROR two\nend"
+        )
+        self.assertEqual(logs._count_lines(log), 530013)
+        first = response._scan_for_warnings(self.path)["sample"][0]
+        results = search._run_grep(self.path, "ERROR", a=1, b=1, limit=1)
+        self.assertEqual(results["totalMatches"], 2)
+        self.assertTrue(results["truncated"])
+        hit = results["matches"][0]
+        self.assertEqual(first["lineNo"], 530011)
+        self.assertEqual(hit["lineNo"], first["lineNo"])
+        self.assertEqual(hit["context"], dict(before=["begin"], after=["ERROR two"]))
+
+    def test_grep_interrupted_line_stays_in_its_own_turn(self):
+        log = self.path / "stdout.log"
+        prefix = b"previous\nunfinished"
+        log.write_bytes(prefix + b"new\n")
+        hit = search._run_grep(
+            self.path, ".", line_bounds={"stdout": (1, 2)}, byte_starts={"stdout": len(prefix)}
+        )
+        self.assertEqual(hit["matches"], [dict(stream="stdout", lineNo=2, line="new")])
 
     def test_shell_exit_does_not_hide_live_windows_job(self):
         meta = dict(self.before, supervisorPid=5678, supervisorCreatedAt=9012)

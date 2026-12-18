@@ -27,6 +27,7 @@ from .common import (
     _sh_path,
     _sh_quote,
     _tool_one_liner,
+    event_object,
     turn_view,
 )
 from .common import uuid_session_id as looks_like_session_id
@@ -54,10 +55,7 @@ def _session_metadata(path: Path) -> dict[str, Any] | None:
             for line_number, raw in enumerate(stream):
                 if line_number >= 100:
                     break
-                try:
-                    record = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
+                record = event_object(raw) or {}
                 if record.get("type") == "session_meta":
                     payload = record.get("payload")
                     return payload if isinstance(payload, dict) else None
@@ -187,14 +185,24 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
-    parts = [
-        _sh_quote(command()[0]),
+    flags = [
         "exec",
         "--json",
         "--color",
         "never",
         "--dangerously-bypass-approvals-and-sandbox",
     ]
+    if os.name == "nt":
+        from .windows import pipeline
+
+        argv = [*command(), *flags]
+        if model:
+            argv.extend(["--model", model])
+        if session_id:
+            argv.extend(["resume", session_id])
+        return pipeline(prompt_path, [*argv, "-"], "@openai/codex", _RENDER_SCRIPT)
+
+    parts = [_sh_quote(command()[0]), *flags]
     if model:
         parts.extend(["--model", _sh_quote(model)])
     if session_id:
@@ -308,15 +316,20 @@ def extract(rdir: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as stream:
             for raw in stream:
-                try:
-                    event = json.loads(raw)
-                except json.JSONDecodeError:
+                event = event_object(raw)
+                if event is None:
                     continue
                 kind = event.get("type")
-                if kind == "thread.started" and not out["sessionId"]:
+                if (
+                    kind == "thread.started"
+                    and not out["sessionId"]
+                    and isinstance(event.get("thread_id"), str)
+                ):
                     out["sessionId"] = event.get("thread_id")
                 if kind in ("item.started", "item.completed"):
-                    item = event.get("item") or {}
+                    item = event.get("item")
+                    if not isinstance(item, dict):
+                        continue
                     if _is_tool_item(str(item.get("type") or "")):
                         item_id = str(item.get("id") or "")
                         if item_id:
@@ -375,9 +388,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    event = json.loads(raw)
-                except json.JSONDecodeError:
+                event = event_object(raw)
+                if event is None:
                     log_line = _TRACING_LINE.match(raw)
                     if log_line:
                         # Codex's own diagnostic log (Rust tracing), e.g. an
@@ -422,7 +434,9 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         out.append({"kind": "session_id", "value": session_id})
                 elif kind in ("item.started", "item.completed"):
                     completed = kind == "item.completed"
-                    item = event.get("item") or {}
+                    item = event.get("item")
+                    if not isinstance(item, dict):
+                        continue
                     item_type = str(item.get("type") or "")
                     if item_type == "agent_message" and completed:
                         text = item.get("text")

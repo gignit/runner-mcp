@@ -27,9 +27,9 @@ def write_jsonl(path: Path, events: list[dict]) -> None:
 class CodexCommandTests(unittest.TestCase):
     def test_fresh_command_uses_json_stdin_and_unattended_mode(self) -> None:
         command = codex.build_cmd(Path("/tmp/prompt with space.md"), None)
-        self.assertIn("'codex' exec --json --color never", command)
+        self.assertIn("exec --json --color never", command)
         self.assertIn("--dangerously-bypass-approvals-and-sandbox", command)
-        self.assertIn("'/tmp/prompt with space.md'", command)
+        self.assertIn("prompt with space.md", command)
         self.assertNotIn(" resume ", command)
 
     def test_resume_command_places_global_flags_before_resume(self) -> None:
@@ -38,8 +38,11 @@ class CodexCommandTests(unittest.TestCase):
             SESSION_ID,
             "gpt-5.6-sol",
         )
-        self.assertIn("--model 'gpt-5.6-sol' resume", command)
-        self.assertIn(f"resume '{SESSION_ID}' -", command)
+        if os.name == "nt":
+            self.assertIn(f"--model gpt-5.6-sol resume {SESSION_ID} -", command)
+        else:
+            self.assertIn("--model 'gpt-5.6-sol' resume", command)
+            self.assertIn(f"resume '{SESSION_ID}' -", command)
 
     def test_renderer_splits_agent_text_from_jsonl(self) -> None:
         events = [

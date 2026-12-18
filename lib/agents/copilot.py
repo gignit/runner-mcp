@@ -56,17 +56,25 @@ def command() -> list[str]:
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    parts = [
-        _sh_quote(command()[0]),
-        "--output-format json --stream off --no-ask-user --allow-all-tools",
-    ]
+    flags = "--output-format json --stream off --no-ask-user --allow-all-tools"
+    renderer = Path(__file__).with_name("copilot_render.py")
+    if os.name == "nt":
+        from .windows import pipeline
+
+        argv = [*command(), *flags.split()]
+        if session_id:
+            argv.append("--resume=" + session_id)
+        if model:
+            argv.append("--model=" + model)
+        return pipeline(prompt_path, argv, "@github/copilot", renderer, "--prompt=")
+
+    parts = [_sh_quote(command()[0]), flags]
     if session_id:
         parts.append("--resume=" + _sh_quote(session_id))
     if model:
         parts.append("--model=" + _sh_quote(model))
     # Piped input is extra context in Copilot. Pass the prompt as one argument.
     parts.append(f'--prompt="$(cat {_sh_path(prompt_path)})"')
-    renderer = Path(__file__).with_name("copilot_render.py")
     return " ".join(parts) + f" | {_python_sh()} {_sh_path(renderer)}"
 
 
@@ -79,7 +87,7 @@ def _events(rdir: Path, offset: int = 0):
                     continue  # writer is still appending this event
                 try:
                     event = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     yield "diagnostic", {"message": line.decode(errors="replace").strip()}
                     continue
                 if not isinstance(event, dict):
@@ -111,7 +119,11 @@ def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -
     answer = ""
     reason = None
     for kind, data in _events(rdir, offset):
-        if kind == "assistant.message" and not data.get("toolRequests"):
+        if (
+            kind == "assistant.message"
+            and not data.get("toolRequests")
+            and isinstance(data.get("content"), str)
+        ):
             answer = (data.get("content") or "").rstrip()
         elif kind == "tool.execution_start":
             tools[data.get("toolCallId")] = {

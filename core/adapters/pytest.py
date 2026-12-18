@@ -68,7 +68,7 @@ class PytestAdapter(OutputAdapter):
         # nodeid -> status ("pass"/"fail"/"error"/"skip")
         self._tests: dict[str, str] = {}
         # nodeid -> one-line reason from short-test-summary-info
-        self._reasons: dict[str, str] = {}
+        self._reasons: dict[str, tuple[int, str]] = {}
         # Ordered nodeids as first seen (stable output order)
         self._order: list[str] = []
         self._first_line: dict[str, int] = {}
@@ -136,7 +136,7 @@ class PytestAdapter(OutputAdapter):
                 status = "fail" if word == "FAILED" else "error"
                 self._note(nodeid, status, line_no)
                 if reason:
-                    self._reasons[nodeid] = reason.strip()
+                    self._reasons[nodeid] = (line_no, reason.strip())
                 return []
 
         # Final result line closes the session. Guard against matching random
@@ -237,13 +237,13 @@ class PytestAdapter(OutputAdapter):
                 if st in ("fail", "error") and nodeid in self._reasons:
                     out.append(
                         ParsedEvent(
-                            line_no=self._first_line.get(nodeid, f_first),
+                            line_no=self._reasons[nodeid][0],
                             at=fallback_at,
                             kind="event",
                             section=fname,
                             payload={
                                 "v": "event",
-                                "msg": self._reasons[nodeid],
+                                "msg": self._reasons[nodeid][1],
                                 "kind": "failure-detail",
                                 "test": short,
                             },

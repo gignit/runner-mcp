@@ -9,7 +9,7 @@ from typing import Any
 
 from .lifecycle import _TURN_RESULT, _agent_turn_state, run_alive, synthesize_run_state
 from .logs import _count_lines
-from .parsing import build_sections, parse_events
+from .parsing import _read_log_line, build_sections, parse_events
 from .search import _detect_endpoints
 from .session import _maybe_capture_agent_session
 from .settings import (
@@ -22,14 +22,14 @@ from .settings import (
 from .storage import (
     _atomic_write_json,
     _read_json,
-    find_run_root,
     reference_target,
     resolve_entry,
     run_context,
+    scope_root,
     update_run,
 )
 
-_LIST_CACHE_VERSION = 3
+_LIST_CACHE_VERSION = 4
 
 
 def _list_cache_key(d: Path, generation: str) -> dict[str, Any]:
@@ -139,7 +139,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 
     Each project shows its runs and only the references it initiated.
     """
-    project_root = find_run_root(Path(args.cwd) if args.cwd else None)
+    project_root = scope_root(args.cwd)
     runs: list[dict[str, Any]] = []
     now = int(time.time())
     for local in sorted(project_root.iterdir(), reverse=True):
@@ -215,7 +215,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                     chunk = f.read()
                 tail = chunk.decode("utf-8", errors="replace").splitlines()
                 if tail:
-                    last_line = tail[-1]
+                    last_line = _read_log_line(tail[-1])
                     last_line_age = max(0, now - int(stdout_path.stat().st_mtime))
             except OSError:
                 pass

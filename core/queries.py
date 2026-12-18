@@ -333,6 +333,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
     # `turn: N` so the agent can place each hit.
     line_bounds: dict[str, tuple[int, int]] | None = None
     turn_lookup: list[dict[str, Any]] | None = None
+    byte_starts = {}
     meta = _read_json(rdir / FILE_META, default={}) or {}
     if meta.get("agentRuntime"):
         cursors = meta.get("agentTurnCursors") or []
@@ -343,6 +344,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
             # Scope to current turn (last cursor entry -> EOF for each stream).
             agents_mod = _agents_module()
             if agents_mod is not None and hasattr(agents_mod, "turn_line_bounds"):
+                byte_starts = {key: agents_mod.turn_bounds(meta, key)[0] for key in ("stdout", "stderr")}
                 line_bounds = {
                     "stdout": agents_mod.turn_line_bounds(meta, "stdout"),
                     "stderr": agents_mod.turn_line_bounds(meta, "stderr"),
@@ -357,6 +359,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
         limit=int(args.limit or 200),
         ignore_case=bool(args.ignore_case),
         line_bounds=line_bounds,
+        byte_starts=byte_starts,
         turn_lookup=turn_lookup,
     )
     result.update(run_context(rdir, meta))

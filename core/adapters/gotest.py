@@ -92,6 +92,8 @@ class GoTestAdapter(OutputAdapter):
     name = "go-test"
 
     def __init__(self) -> None:
+        self._start_line = 1
+        self._last_line = 0
         # Buffered per-test results until a package line closes them
         self._tests: list[dict[str, Any]] = []
         # The test that owns the output currently being emitted. Set by
@@ -122,6 +124,7 @@ class GoTestAdapter(OutputAdapter):
     def feed(self, line: str, line_no: int, fallback_at: int) -> list[ParsedEvent]:
         events: list[ParsedEvent] = []
 
+        self._last_line = line_no
         m = _GO_TEST_RUN_RE.match(line)
         if m:
             self._current_test = m.group(1)
@@ -222,7 +225,7 @@ class GoTestAdapter(OutputAdapter):
         if not self._tests:
             return []
         return self._emit_package(
-            "(incomplete)", "unknown", 0.0, 0, fallback_at, reason="no package summary"
+            "(incomplete)", "unknown", 0.0, self._last_line, fallback_at, reason="no package summary"
         )
 
     def _emit_package(
@@ -235,9 +238,10 @@ class GoTestAdapter(OutputAdapter):
         reason: str | None = None,
     ) -> list[ParsedEvent]:
         out: list[ParsedEvent] = []
-        # Use the line of the first test in the buffer for section_start; else
-        # the package line itself.
-        start_line = self._tests[0]["lineNo"] if self._tests else max(1, line_no - 1)
+        # Assertion lines precede the FAIL result. Keep the full range since
+        # the last package summary so logRef and section tails include them.
+        start_line = self._start_line
+        self._start_line = line_no + 1
         start_at = self._tests[0]["at"] if self._tests else fallback_at
 
         out.append(

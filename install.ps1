@@ -31,7 +31,7 @@
 param(
     [switch]$Uninstall,
     [switch]$Yes,
-    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.2" }),
+    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.3" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
     [switch]$NoRegister
 )
@@ -114,7 +114,7 @@ function Test-Deps {
     }
     $bash = Find-GitBash
     if ($bash) { Ok "Git Bash ($bash) -- runs commands" }
-    else { Warn "Git Bash not found -- commands will run under PowerShell instead. Recommended: winget install Git.Git" }
+    else { Ok "Git Bash is optional. Commands can use PowerShell or cmd." }
     if ($missing.Count -gt 0) { Die "missing required dependencies: $($missing -join ', ') -- install them (see fixes above) and re-run the installer." }
 }
 

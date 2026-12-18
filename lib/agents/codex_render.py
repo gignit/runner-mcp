@@ -23,13 +23,15 @@ def main() -> int:
         sys.stderr.flush()
         try:
             event = json.loads(raw)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict):
             continue
         saw_event = True
         if event.get("type") != "item.completed":
             continue
         item = event.get("item") or {}
-        if item.get("type") != "agent_message":
+        if not isinstance(item, dict) or item.get("type") != "agent_message":
             continue
         text = item.get("text")
         if isinstance(text, str) and text.rstrip():

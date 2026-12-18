@@ -250,3 +250,19 @@ from this release's changes.
   Invalid paths leave the current run and its logs in place. Job labels
   remain repeatable. A literal equals sign in a helper's first message or
   section name is preserved. Additional fields retain key=value syntax.
+
+## 1.1.3 review
+
+- Non-Git directories keep the shared state directory. An invalid explicit
+  working directory now fails before history selection. Previously a typo
+  could purge unrelated runs from the shared directory.
+- Raw log files remain uncapped. Capture retries short writes and reports
+  failures separately from the child exit code. Searches keep matching line
+  numbers across turns, partial lines and bounded status previews.
+- Incomplete JSON from an agent no longer triggers an interruption when it
+  contains error text. Malformed events do not hide later valid replies.
+- The TUI keeps an active filter when leaving command mode. Confirmation
+  dialogs take priority over action keys.
+- Windows commands retain shell selection and fallback. Windows agent turns
+  connect the existing CLI and renderer directly through Python, so Runner
+  can start them without Git Bash. A provider may require its own shell.

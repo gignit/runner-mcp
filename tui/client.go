@@ -72,7 +72,7 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 	}
 	switch action.Command {
 	case "grep":
-		args := []string{"grep", "--run-id", selected.RunID, "--pattern", values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}
+		args := []string{"grep", "--run-id", selected.RunID, "--pattern=" + values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}
 		if values["before"] != "" {
 			args = append(args, "--B", values["before"])
 		}
@@ -97,27 +97,27 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		// A human inspection must not consume the MCP default reader's events.
 		args = append(args, "--agent", "runner-cli")
 		if values["grep"] != "" {
-			args = append(args, "--grep", values["grep"], "--grep-stream", valueOr(values, "grepStream", "both"))
+			args = append(args, "--grep="+values["grep"], "--grep-stream", valueOr(values, "grepStream", "both"))
 		}
 		return args, "status refreshed.", nil
 	case "wait-for":
-		args := []string{"wait-for", "--run-id", selected.RunID, "--pattern", values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}
+		args := []string{"wait-for", "--run-id", selected.RunID, "--pattern=" + values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}
 		if values["ignoreCase"] == "true" {
 			args = append(args, "--ignore-case")
 		}
 		return args, "wait-for finished.", nil
 	case "start":
-		args := []string{"start", "--cmd", values["cmd"], "--cwd", scopeDir, "--pretty"}
+		args := []string{"start", "--cmd=" + values["cmd"], "--cwd", scopeDir, "--pretty"}
 		if values["blocking"] == "true" {
 			args = append(args, "--blocking")
 		} else {
 			args = append(args, "--no-blocking")
 		}
 		if values["name"] != "" {
-			args = append(args, "--name", values["name"])
+			args = append(args, "--name="+values["name"])
 		}
 		if values["description"] != "" {
-			args = append(args, "--description", values["description"])
+			args = append(args, "--description="+values["description"])
 		}
 		return args, fmt.Sprintf("started %q", values["cmd"]), nil
 	case "restart":

@@ -243,6 +243,7 @@ def _scan_for_warnings(rdir: Path) -> dict[str, Any] | None:
         try:
             size = path.stat().st_size
             with path.open("r", encoding="utf-8", errors="replace") as f:
+                sample_start = len(found)
                 if size > _WARNING_SCAN_BYTES:
                     f.seek(size - _WARNING_SCAN_BYTES)
                     f.readline()  # skip partial line
@@ -260,6 +261,11 @@ def _scan_for_warnings(rdir: Path) -> dict[str, Any] | None:
                                     }
                                 )
                             break
+                if size > _WARNING_SCAN_BYTES and len(found) > sample_start:
+                    # Only pay for a full count when returning a tail match.
+                    offset = _count_lines(path) - i
+                    for sample in found[sample_start:]:
+                        sample["lineNo"] += offset
         except OSError:
             continue
     if not found:

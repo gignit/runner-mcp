@@ -46,6 +46,7 @@ from .common import (
     _sh_quote,
     _summarize_tool_input,
     _tool_one_liner,
+    event_object,
     session_matcher,
     turn_view,
 )
@@ -237,6 +238,16 @@ def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = Non
       The renderer's stderr -> runner's stderr.log (raw NDJSON +
       whatever opencode wrote to stderr).
     """
+    if os.name == "nt":
+        from .windows import pipeline
+
+        argv = ["opencode", "run", "--format", "json"]
+        if model:
+            argv.extend(["-m", model])
+        if session_id:
+            argv.extend(["-s", session_id])
+        return pipeline(prompt_path, argv, "opencode-ai", _RENDER_SCRIPT)
+
     session_flag = f"-s {_sh_quote(session_id)} " if session_id else ""
     model_flag = f"-m {_sh_quote(model)} " if model else ""
     return (
@@ -275,17 +286,18 @@ def extract(rdir: Path) -> dict[str, Any]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     # Opencode's own error output (free-form text). Skipped
                     # here -- the agent reads it directly out of stderr.log.
                     continue
                 sid = ev.get("sessionID")
-                if sid and out["sessionId"] is None:
+                if isinstance(sid, str) and sid and out["sessionId"] is None:
                     out["sessionId"] = sid
                 kind = ev.get("type", "")
                 part = ev.get("part") or {}
+                if not isinstance(part, dict):
+                    continue
                 ptype = part.get("type", "")
                 if kind == "tool_use" or ptype == "tool":
                     out["toolCallCount"] += 1
@@ -346,9 +358,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     # opencode's own stderr (not NDJSON). Capture distinct
                     # error-line shapes so the agent can see WHY something
                     # failed. Two categories:
@@ -403,6 +414,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     seen_sid = True
                 kind = ev.get("type", "")
                 part = ev.get("part") or {}
+                if not isinstance(part, dict):
+                    continue
                 ptype = part.get("type", "")
                 if kind == "step_start" or ptype == "step-start":
                     out.append({"kind": "step_start"})
@@ -459,7 +472,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     if body:
                         try:
                             parsed_body = json.loads(body) if isinstance(body, str) else body
-                            kind_hint = (parsed_body or {}).get("type")
+                            kind_hint = parsed_body.get("type") if isinstance(parsed_body, dict) else None
                         except json.JSONDecodeError:
                             pass
                     if not kind_hint and "rate" in msg.lower():

@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func sortJobs(jobs []runSummary) []runSummary {
@@ -95,11 +97,24 @@ func humanDuration(sec int) string {
 	return fmt.Sprintf("%dd", sec/86400)
 }
 
+// Keep labels and other externally supplied metadata in a single terminal row.
+// Job hit testing depends on one visible row per run. Preserve the stored label.
+func singleLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(s))
+}
+
 func trimMiddle(s string, width int) string {
+	s = singleLine(s)
 	if width <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= width {
+	length := ansi.StringWidth(s)
+	if length <= width {
 		return s
 	}
 	if width <= 3 {
@@ -107,28 +122,14 @@ func trimMiddle(s string, width int) string {
 	}
 	left := width/2 - 1
 	right := width - left - 1
-	rs := []rune(s)
-	if len(rs) <= width {
-		return s
-	}
-	return string(rs[:left]) + "…" + string(rs[len(rs)-right:])
+	return ansi.Truncate(s, left, "") + "…" + ansi.TruncateLeft(s, length-right, "")
 }
 
 func trimRight(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	rs := []rune(s)
-	if len(rs) <= width {
-		return s
-	}
-	if width == 1 {
-		return string(rs[:1])
-	}
-	return string(rs[:width-1]) + "…"
+	return ansi.Truncate(s, width, "…")
 }
 
 func padRight(s string, width int) string {

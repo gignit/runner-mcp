@@ -172,7 +172,7 @@ func TestBuildGrepActionArgsFromFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"grep", "--run-id", "run-1", "--pattern", "panic|FAIL",
+		"grep", "--run-id", "run-1", "--pattern=panic|FAIL",
 		"--stream", "stderr", "--cwd", "/tmp/project", "--pretty",
 		"--B", "2", "--A", "3", "--limit", "25", "--ignore-case",
 	}

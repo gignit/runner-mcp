@@ -13,12 +13,12 @@ from .storage import (
     REFERENCE,
     _is_runner_run_id,
     _resolve_run_dir,
-    find_run_root,
     index,
     reference_target,
     resolve_entry,
     run_context,
     run_lock,
+    scope_root,
     valid_root,
 )
 
@@ -37,7 +37,7 @@ def remove_reference(entry: Path, target: Path) -> int:
 
 def cmd_purge(args: argparse.Namespace) -> int:
     """Bulk purge stays local. A specific ID names the authoritative run."""
-    root = find_run_root(Path(args.cwd) if args.cwd else None)
+    root = scope_root(args.cwd)
     if args.older_than < 0:
         raise ValueError("olderThan must be nonnegative")
     if args.run_id is None:

@@ -25,9 +25,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.focus = focusModal
 			return m, nil
 		}
-		if m.filterActive {
-			m.clearFilter()
-		}
 		for _, btn := range m.headerButtons {
 			if btn.rect.contains(msg.X, msg.Y) {
 				m.togglePanel(btn.name)

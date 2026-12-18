@@ -52,7 +52,7 @@ def command_tree():
     p.add_argument(
         "--no-scrub",
         action="store_true",
-        help="disable cmd scrubbing (skip stripping pipes to head/tail/grep/etc)",
+        help="bypass the command gate and execute the supplied command verbatim",
     )
     p.add_argument("--pretty", action="store_true", help="pretty-print JSON (used in blocking response)")
     p.set_defaults(func=cmd_start)

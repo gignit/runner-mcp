@@ -21,14 +21,14 @@ def main():
             print(line, end="", file=sys.stderr, flush=True)
             try:
                 event = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(event, dict):
                 continue
             if event.get("type") == "result":
                 result = True
-            if event.get("type") == "assistant":
-                for part in event.get("message", {}).get("content", []):
+            if event.get("type") == "assistant" and isinstance(event.get("message"), dict):
+                for part in event["message"].get("content") or []:
                     if isinstance(part, dict) and part.get("type") == "text":
                         print(part.get("text", ""), flush=True)
     if not result:

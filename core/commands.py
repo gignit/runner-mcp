@@ -76,7 +76,7 @@ def analyze_command(cmd: str) -> dict[str, Any]:
             elif c == '"' and not in_s:
                 in_d = not in_d
                 buf.append(c)
-            elif c == "\\" and i + 1 < len(s):
+            elif c == "\\" and not in_s and i + 1 < len(s):
                 buf.append(c)
                 buf.append(s[i + 1])
                 i += 2
@@ -202,8 +202,8 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
         steps = analysis.get("logicSteps") or []
         payload["optionA_splitIntoSeparateRunnerStarts"] = {
             "note": (
-                "Run each step as its own runner_start, in order. Best when the "
-                "steps are few and you want per-step status. Note: separate runs "
+                "Preserve the original conditions. For && continue on success, "
+                "for || continue on failure. Separate runs "
                 "do NOT share shell state -- if a later step depends on a `cd` or "
                 "an env var set by an earlier one, fold that into the step's own "
                 "cmd (or use cwd=), or use option B."

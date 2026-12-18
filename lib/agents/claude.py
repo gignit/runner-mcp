@@ -17,6 +17,7 @@ from .common import (
     _sh_quote,
     _summarize_tool_input,
     _tool_one_liner,
+    event_object,
     turn_view,
 )
 from .common import uuid_session_id as looks_like_session_id
@@ -58,10 +59,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
                 for i, line in enumerate(f):
                     if i >= 50:
                         break
-                    try:
-                        rec = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
+                    rec = event_object(line) or {}
                     c = rec.get("cwd")
                     if isinstance(c, str) and c:
                         return c
@@ -96,7 +94,7 @@ def command() -> list[str]:
         if not path:
             continue
         if os.name == "nt" and path.lower().endswith(".cmd"):
-            # Git Bash cannot execute a Windows npm command shim directly.
+            # Use the npm entry point directly for model listing and agent turns.
             cli = Path(path).parent / "node_modules/@anthropic-ai/claude-code/cli.js"
             if cli.is_file():
                 return [shutil.which("node") or "node", str(cli)]
@@ -173,11 +171,22 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
     renderer = Path(__file__).with_name("claude_render.py")
+    flags = "-p --verbose --output-format stream-json --dangerously-skip-permissions"
+    if os.name == "nt":
+        from .windows import pipeline
+
+        argv = [*command(), *flags.split()]
+        if session_id:
+            argv.extend(["--resume", session_id])
+        if model:
+            argv.extend(["--model", model])
+        return pipeline(prompt_path, argv, "@anthropic-ai/claude-code", renderer, "wrapped")
+
     parts = [
         _python_sh(),
         _sh_path(renderer),
         *(_sh_path(arg) for arg in command()),
-        "-p --verbose --output-format stream-json --dangerously-skip-permissions",
+        flags,
     ]
     if session_id:
         parts.append("--resume " + _sh_quote(session_id))
@@ -211,14 +220,15 @@ def extract(rdir: Path) -> dict[str, Any]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     continue
                 sid = ev.get("session_id")
-                if sid and out["sessionId"] is None:
+                if isinstance(sid, str) and sid and out["sessionId"] is None:
                     out["sessionId"] = sid
                 kind = ev.get("type", "")
+                if kind in ("assistant", "user") and not isinstance(ev.get("message"), dict):
+                    continue
                 if kind == "assistant":
                     content = ((ev.get("message") or {}).get("content")) or []
                     for block in content:
@@ -287,9 +297,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     # The claude subprocess's own stderr (free-form text).
                     # Same classification approach as the opencode parser:
                     # hard API failures fire the interrupt path, other
@@ -328,6 +337,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     out.append({"kind": "session_id", "value": sid})
                     seen_sid = True
                 kind = ev.get("type", "")
+                if kind in ("assistant", "user") and not isinstance(ev.get("message"), dict):
+                    continue
                 if kind == "assistant":
                     content = ((ev.get("message") or {}).get("content")) or []
                     for block in content:

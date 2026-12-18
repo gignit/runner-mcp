@@ -98,13 +98,10 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "pgdown":
 			m.modalVP.HalfViewDown()
-			return m, nil
+		case "ctrl+c":
+			return m, tea.Quit
 		}
-	}
-	if m.filterActive && m.cancelWait == nil && msg.String() == "esc" {
-		m.clearFilter()
-		m.statusErr = false
-		m.statusText = "Grep results cleared."
+		// Never dispatch an action through an open result window.
 		return m, nil
 	}
 	if m.commandMode {
@@ -175,6 +172,10 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "r":
+		if m.listInFlight {
+			return m, m.reloadSelectedLogs()
+		}
+		m.listInFlight = true
 		return m, tea.Batch(loadJobsCmd(m.runner, m.scopeDir), m.reloadSelectedLogs())
 	case "up", "k":
 		switch m.focus {

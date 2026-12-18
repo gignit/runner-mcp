@@ -9,17 +9,17 @@
 
 ## Output and scripts
 
-Capture the full command before filtering so failures and exit codes survive. For gaps in numbered output use `runner_grep`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Use the returned split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
+Capture the full command before filtering so failures and exit codes survive. For gaps in numbered output use `runner_grep`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
 
 For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
 
-The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
+The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. All non-Git directories share one history, including bulk purge, under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
 ## Test results
 
 Go and pytest output are detected near the start of stdout. Force `parser:"pytest"` for quiet runs whose summary appears late. Read `parserUsed` and `testSummary` first.
 
-- `status` can be `running`, `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `unknownSections` for incomplete work.
+- `status` can be `running`, `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `testSummary.packages.incomplete` for unfinished tests and `unknownSections` for unfinished instrumented sections.
 - Read `failures[].detail`. Use `logRef` or the supplied `nextCalls` with `runner_section` for traces. Green runs can include `slowestPackages`.
 - Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for full events. Failed adapter runs omit redundant warnings.
 

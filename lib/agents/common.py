@@ -10,6 +10,20 @@ from pathlib import Path
 from typing import Any
 
 
+def event_object(raw: str) -> dict | None:
+    """Distinguish native stderr from JSONL, including a record still being written.
+
+    A partial tool result may quote any error message. Only plain stderr can
+    be classified as a native backend failure. Ignore malformed event objects
+    and unrelated JSON values without losing later events.
+    """
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {} if raw.lstrip().startswith("{") else None
+    return value if isinstance(value, dict) else {}
+
+
 def session_matcher(pattern: str):
     """Compile once per backend. A shape match still requires store verification."""
     regex = re.compile(pattern)

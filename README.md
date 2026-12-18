@@ -28,7 +28,7 @@ make check
 make install
 ```
 
-On Windows, use `.\build.ps1 -Install`. Git Bash is recommended.
+On Windows, use `.\build.ps1 -Install`. Git Bash is optional.
 See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
 The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
@@ -102,7 +102,10 @@ Runner tries to add `.runner` to Git's local exclude file, including for
 linked worktrees. Check `git status` before committing, especially if Git
 or its exclude file was unavailable when the run started.
 
-Outside Git, runs live under `$XDG_STATE_HOME/runner-mcp/runs`.
+Outside Git, all existing directories share one history under
+`$XDG_STATE_HOME/runner-mcp/runs`. A bulk purge there applies to **all**
+non-Git runs that match the filters. Use a run ID for a single job.
+List and purge reject a missing directory or a file passed as `cwd`.
 The SQLite lookup index lives alongside that directory. The default state
 home is `~/.local/state`. Version 1 requires its own run metadata and
 does not import earlier runs. Stop older services before upgrading.

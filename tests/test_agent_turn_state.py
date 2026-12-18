@@ -159,7 +159,7 @@ class AgentRunCase(unittest.TestCase):
                 stack.enter_context(
                     mock.patch.object(sys.modules[fn.__module__], "_resolve_run_dir", return_value=rdir)
                 )
-            stack.enter_context(mock.patch.object(scoreboard, "find_run_root", return_value=self.run_root))
+            stack.enter_context(mock.patch.object(scoreboard, "scope_root", return_value=self.run_root))
             stack.enter_context(contextlib.redirect_stdout(out))
             self.assertEqual(fn(args), 0)
         return json.loads(out.getvalue())
@@ -249,6 +249,18 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
 
 
 class RunningTurnTests(AgentRunCase):
+    def test_incomplete_tool_output_cannot_interrupt_a_live_turn(self):
+        partial = '{"type":"item.completed","item":{"aggregated_output":"api error: rate limit'
+        for name in ("claude", "codex", "opencode", "copilot"):
+            with self.subTest(name=name):
+                rdir = self.make_run("null\n[]\n" + partial, pid=self.live_pid())
+                storage._atomic_write_json(
+                    rdir / settings.FILE_META, dict(self.meta(rdir), agentRuntime=name)
+                )
+                response = self.status(rdir, wait=False)
+                self.assertFalse(response["terminal"])
+                self.assertIsNone(self.procs[-1].poll())
+
     def test_in_flight_turn_is_not_terminal(self) -> None:
         rdir = self.make_run(RUNNING_TURN, pid=self.live_pid())
         response = self.status(rdir, wait=False)

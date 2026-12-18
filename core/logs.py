@@ -7,16 +7,18 @@ from pathlib import Path
 from .parsing import _read_log_line
 
 
-def _count_lines(path: Path) -> int:
-    """Cheap line counter -- byte-iterate, count newlines."""
-    if not path.exists():
-        return 0
+def _count_lines(path: Path, *, include_partial: bool = True) -> int:
+    """Count CR, LF, CRLF and a final unterminated line like the text readers."""
     try:
-        n = 0
         with path.open("rb") as f:
+            count = 0
+            last = b""
             for chunk in iter(lambda: f.read(65536), b""):
-                n += chunk.count(b"\n")
-        return n
+                count += chunk.count(b"\n") + chunk.count(b"\r") - chunk.count(b"\r\n")
+                if last == b"\r" and chunk.startswith(b"\n"):
+                    count -= 1
+                last = chunk[-1:]
+            return count + int(include_partial and last not in (b"", b"\r", b"\n"))
     except OSError:
         return 0
 

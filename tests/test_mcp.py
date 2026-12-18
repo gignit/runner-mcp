@@ -270,6 +270,23 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         self.assertFalse(link.exists())
         self.assertFalse(run.exists())
 
+    def test_invalid_scope_cannot_select_another_history(self):
+        run_id = self.call("runner_start", cmd="echo keep")["runId"]
+        (self.root / "file").touch()
+        for cwd in ("", "missing", "file"):
+            for tool in ("runner_list", "runner_purge"):
+                self.assertIn("cwd", self.call(tool, cwd=cwd, allow_error=True)["error"])
+        self.assertEqual([r["runId"] for r in self.call("runner_list")], [run_id])
+
+        # Both non-Git directories must still see the same shared history.
+        (self.root / ".git").rename(self.root / "hidden")
+        for directory in ("a", "b"):
+            (self.root / directory).mkdir()
+        shared = self.call("runner_start", cmd="echo shared", cwd="a")["runId"]
+        self.assertIn("cwd", self.call("runner_purge", cwd="typo", allow_error=True)["error"])
+        self.assertEqual([r["runId"] for r in self.call("runner_list", cwd="b")], [shared])
+        self.assertEqual(self.call("runner_purge", cwd="b")["purged"][0]["runId"], shared)
+
     def test_purge_respects_owner_and_missing_target(self):
         other = self.root / "workspace"
         (other / ".git").mkdir(parents=True)
@@ -613,7 +630,12 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.assertNotIn("warnings", data)
                 section = summary["nextCalls"][0]
                 self.assertEqual(section["tool"], "runner_section")
-                self.call(section["tool"], **section["args"])
+                detail = self.call(section["tool"], **section["args"])
+                failure = summary["failures"][0]
+                ref = failure["logRef"]
+                lines = output.splitlines()[ref["fromLine"] - 1 : ref["toLine"]]
+                self.assertIn(failure["detail"][0], "\n".join(lines))
+                self.assertIn(failure["detail"][0], "\n".join(detail["logTail"]))
 
     def test_terminal_output_includes_the_actual_last_line(self):
         cmd = self.script(
@@ -642,7 +664,11 @@ FAILED test_a.py::test_bad - assert 1 == 2
         self.assertEqual(data["result"], "failed")
 
     def test_invalid_launch_does_not_allocate_or_replace_history(self):
-        for args, reason in (({"cwd": "missing"}, "cwd"), ({"cmd": "echo a\x00b"}, "NUL")):
+        for args, reason in (
+            ({"cwd": "missing"}, "cwd"),
+            ({"cmd": "echo a\x00b"}, "NUL"),
+            ({"cmd": "echo \ud800"}, "Unicode"),
+        ):
             data = self.call("runner_start", allow_error=True, **({"cmd": "echo hi"} | args))
             self.assertIn(reason, data["error"])
         self.assertEqual(self.call("runner_list"), [])
@@ -793,6 +819,8 @@ if "again" not in prompt:
 assert Path.cwd() == expected, Path.cwd()
 def emit(event):
     print(json.dumps(event))
+emit(None)
+emit([])
 reply = "continued" if any(sid in arg for arg in args) else "fresh"
 if name == "opencode":
     emit(dict(type="step_start", sessionID=sid, part=dict(type="step-start")))

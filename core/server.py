@@ -104,7 +104,7 @@ async def main():
     while line := await asyncio.to_thread(sys.stdin.buffer.readline):
         try:
             msg = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             reply(None, error=dict(code=-32700, message="Invalid JSON"))
             continue
         if (
