@@ -203,3 +203,21 @@ for both. Version 1.1.0 changes where new runs are stored.
   in go after reconnecting in Express and explicitly supplying Express as
   the second turn's cwd. Each kept the same backend ID and recalled a
   first-turn token. OpenCode used the protocol fixture in this round.
+
+## 1.1.1 pre-release review
+
+- The original and earlier NXGen builds scanned run directories for numeric
+  name suffixes. Eight simultaneous requests for the same label produced
+  eight IDs but sometimes only six labels. Labels are now allowed to repeat.
+  The TUI includes a four-character ID hint on duplicate rows. Actions and
+  event cursors retain the full run ID.
+- A linked worktree uses a gitfile. The old literal `.git/info/exclude`
+  lookup could expose logs to Git. Runner now asks Git for the shared
+  exclude location in linked worktrees and submodules.
+- The old README and CLI helper example reported a failed build as an
+  `ok` section and returned zero. Examples now preserve the exit code.
+  Fatal markers and incomplete sections prevent a successful result even
+  when a wrapping shell exits zero.
+- Installers check existing CLI ownership before changing the installation.
+  Uninstall preserves unmarked program directories. Release builds use the
+  committed tree and specify the target commit. `make package` stays local.

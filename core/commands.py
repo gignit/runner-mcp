@@ -7,7 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from .storage import find_run_root, resolve_entry
+from .storage import find_run_root
 
 # Tools treated as pure output-filters when they appear AFTER a pipe.
 _FILTER_TOOLS = {
@@ -224,9 +224,8 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
     payload["optionB_scriptWorkflow"] = {
         "note": (
             "Put reusable/one-off runner scripts in this project's "
-            ".runner/scripts/ directory. It's already git-excluded (no "
-            "project noise), lives next to your runs, and you can copy / "
-            "reuse / enhance these scripts later. Instrument them with the "
+            ".runner/scripts/ directory. Check git status before committing. "
+            "Instrument them with the "
             "runnerlog helpers so each step reports structured status "
             "(section_start/end, metric, event) -- much better than parsing "
             "raw stdout, and easier than escaping everything by hand."
@@ -240,11 +239,11 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
             "\n"
             'runnerlog_section_start "step1"\n'
             "# ... first command ...\n"
-            'runnerlog_section_end "step1" ok exit=$?\n'
+            'runnerlog_section_end "step1" ok exit=0\n'
             "\n"
             'runnerlog_section_start "step2"\n'
             "# ... next command ...\n"
-            'runnerlog_section_end "step2" ok exit=$?\n'
+            'runnerlog_section_end "step2" ok exit=0\n'
         ),
         "thenRun": "runner_start "
         + json.dumps({"cmd": f'bash "{scripts_dir / "task.sh"}"', "cwd": str(cwd)}),
@@ -260,98 +259,6 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
     )
     payload["yourCommand"] = cmd
     return payload
-
-
-_SUFFIX_DECIMAL_CAP = 10000  # 0000..9999
-
-
-_SUFFIX_LETTER_BLOCK = 1000  # 000X..999X per letter
-
-
-_SUFFIX_LETTER_CAP = _SUFFIX_DECIMAL_CAP + 26 * _SUFFIX_LETTER_BLOCK  # 36000
-
-
-def _encode_suffix(index: int) -> str:
-    """Encode a non-negative index into the 4-char suffix scheme."""
-    if index < 0:
-        index = 0
-    if index < _SUFFIX_DECIMAL_CAP:
-        return f"{index:04d}"
-    over = index - _SUFFIX_DECIMAL_CAP
-    if over < 26 * _SUFFIX_LETTER_BLOCK:
-        letter_idx, head = divmod(over, _SUFFIX_LETTER_BLOCK)
-        letter = chr(ord("A") + letter_idx)
-        return f"{head:03d}{letter}"
-    # Beyond 35999: fall back to plain decimal (rare; ~36k+ runs of one
-    # base name in a single project).
-    return str(index)
-
-
-def _decode_suffix(s: str) -> int | None:
-    """Decode a suffix string back to its index, or None if not a known
-    encoding."""
-    if not s:
-        return None
-    # Pure decimal (covers 0000..9999 and the fallback large numbers)
-    if s.isdigit():
-        return int(s)
-    # 3-digit head + uppercase letter trailer
-    if len(s) == 4 and s[:3].isdigit() and s[3].isupper() and "A" <= s[3] <= "Z":
-        head = int(s[:3])
-        letter_idx = ord(s[3]) - ord("A")
-        return _SUFFIX_DECIMAL_CAP + letter_idx * _SUFFIX_LETTER_BLOCK + head
-    return None
-
-
-def _next_unique_name(
-    run_root: Path, base_name: str, always_suffix: bool, origin: Path | None = None
-) -> str:
-    """Resolve a unique run name within the given project run root.
-
-    `base_name` is the desired name (either explicit from the agent or
-    auto-derived from the cmd).
-
-    `always_suffix=True` (auto-derived) always appends a 4-char counter
-    suffix so multiple runs of the same cmd are individually addressable
-    (`go-test-0000`, `go-test-0001`, ...). The counter is monotonic from
-    the existing max -- gaps are NEVER reused. If a session has
-    go-test-0123 and 0000-0122 were purged, the next run is go-test-0124.
-    This preserves chronological ordering.
-
-    `always_suffix=False` (explicit name) honors the agent's chosen name
-    exactly when no collision exists. On collision (or when -NNNN
-    siblings exist), suffixes with the monotonic-from-max rule.
-
-    Suffix encoding (see _encode_suffix): 0000-9999 then 000A-999Z.
-    Stays exactly 4 chars across the first 36000 runs per base name.
-    """
-    existing: set[str] = set()
-    max_index: int = -1
-    suffix_re = re.compile(r"^" + re.escape(base_name) + r"-(\S+)$")
-    for root in {run_root, origin or run_root}:
-        if not root.exists():
-            continue
-        for entry in root.iterdir():
-            resolved = resolve_entry(entry)
-            if resolved is None:
-                continue
-            _, meta = resolved
-            if not (meta and isinstance(meta.get("name"), str)):
-                continue
-            existing_name = meta["name"]
-            existing.add(existing_name)
-            m = suffix_re.match(existing_name)
-            if m:
-                idx = _decode_suffix(m.group(1))
-                if idx is not None and idx > max_index:
-                    max_index = idx
-
-    # Explicit names: honor exactly when no collision and no suffixed siblings.
-    if not always_suffix and base_name not in existing and max_index < 0:
-        return base_name
-
-    next_idx = max_index + 1 if max_index >= 0 else 0
-    return f"{base_name}-{_encode_suffix(next_idx)}"
 
 
 def _derive_name(cmd: str) -> str:

@@ -32,7 +32,7 @@ def command_tree():
     p = sub.add_parser("start", help="spawn a script detached")
     p.add_argument("--cmd", required=True, help="full shell command to execute")
     p.add_argument("--cwd", help="working directory (default: current)")
-    p.add_argument("--name", help="short label for this run (default: auto-derived from cmd)")
+    p.add_argument("--name", help="display name, preserved as supplied (default derived from command)")
     p.add_argument("--description", help="optional free-text description of what the run is doing or why")
     p.add_argument(
         "--blocking",

@@ -85,7 +85,12 @@ _POWERSHELL_SNIPPET = """\
 # PowerShell (Windows): runnerlog.cmd is on PATH after install.ps1.
 runnerlog section_start build
 dotnet build
-runnerlog section_end build $(if ($LASTEXITCODE -eq 0) { "ok" } else { "failed" }) "exit=$LASTEXITCODE"
+$rc = $LASTEXITCODE
+if ($rc -ne 0) {
+    runnerlog section_end build failed "exit=$rc"
+    exit $rc
+}
+runnerlog section_end build ok exit=0
 runnerlog metric files=42
 runnerlog event "build finished"
 # Run it: runner_start { cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File .runner/scripts/task.ps1" }
@@ -97,11 +102,12 @@ _BASH_SNIPPET = """\
 source "@LIB_SH@"
 
 runnerlog_section_start "compile"
-go build ./... && rc=$? || rc=$?
-if [ $rc -eq 0 ]; then
-  runnerlog_section_end "compile" ok exit=$rc
+if go build ./...; then
+  runnerlog_section_end compile ok exit=0
 else
-  runnerlog_section_end "compile" failed exit=$rc reason="build failed"
+  rc=$?
+  runnerlog_section_end compile failed exit=$rc
+  exit "$rc"
 fi
 
 runnerlog_metric files=42 bytes=12345
@@ -123,9 +129,13 @@ with runnerlog.section("compile"):
 
 _CLI_SNIPPET = """\
 runnerlog section_start compile
-go build ./...
-rc=$?
-runnerlog section_end compile ok exit=$rc
+if go build ./...; then
+  runnerlog section_end compile ok exit=0
+else
+  rc=$?
+  runnerlog section_end compile failed exit=$rc
+  exit "$rc"
+fi
 runnerlog metric files=42
 runnerlog event "doc 1 of 19 complete"
 """
@@ -180,7 +190,7 @@ def cmd_emit(args: argparse.Namespace) -> int:
 
     sys.stdout.write(WIRE_PREFIX + json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
-    return 0
+    return 1 if verb == "fail" else 0
 
 
 def _coerce_value(s: str) -> Any:

@@ -9,7 +9,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .commands import _next_unique_name
 from .lifecycle import stop_process
 from .logs import _count_lines
 from .polling import _block_until_terminal
@@ -429,8 +428,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
         run_id = gen_run_id()
         rdir = run_dir(run_root, run_id)
         rdir.mkdir(mode=0o700, parents=True, exist_ok=False)
-        base_name = f"{runtime_name}-adopted" if adopting_session_id else f"{runtime_name}-agent"
-        name = _next_unique_name(run_root, base_name, always_suffix=True, origin=origin)
+        role = "adopted" if adopting_session_id else "agent"
+        name = f"{runtime_name}-{role}"
     else:
         # Continuation preserves the append-only transcript.
         run_id = meta.get("runId") or args.run_id

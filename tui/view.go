@@ -461,7 +461,7 @@ func (m model) renderJobLine(i int, job runSummary) string {
 	if job.StartedAt > 0 {
 		started = humanStartedAt(job.StartedAt)
 	}
-	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result, job.Agent.TurnState), nameWidth, trimRight(name, nameWidth), started)
+	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result, job.Agent.TurnState), nameWidth, trimMiddle(name, nameWidth), started)
 	if job.StderrCount > 0 {
 		line += " err"
 	}

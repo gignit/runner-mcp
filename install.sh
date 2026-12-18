@@ -7,7 +7,7 @@
 #
 # or pin a version:
 #
-#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.1.0/install.sh | sh
+#     curl -fsSL https://github.com/gignit/runner-mcp/releases/download/v1.1.1/install.sh | sh
 #
 # What it does:
 #   1. Detects OS + arch (uname) and selects the matching release tarball.
@@ -35,7 +35,7 @@
 set -eu
 
 # --- Version (stamped by `make release`; default for from-checkout runs) -----
-RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.1.0}"
+RUNNER_MCP_VERSION="${RUNNER_MCP_VERSION:-1.1.1}"
 
 REPO="gignit/runner-mcp"
 TOOL="runner-mcp"
@@ -102,16 +102,13 @@ BIN_DIR="$HOME/.local/bin"
 
 # --- Fetch + verify the payload ---------------------------------------------
 fetch_payload() {
-  tarball="${TOOL}-${RUNNER_MCP_VERSION}-${PLATFORM}.tar.gz"
   WORKDIR="$(mktemp -d)"
   trap 'rm -rf "$WORKDIR"' EXIT
 
   if [ -n "${RUNNER_MCP_DIST:-}" ]; then
     # Local artifact dir (make install path).
     step "Using local artifact dir: $RUNNER_MCP_DIST"
-    [ -f "$RUNNER_MCP_DIST/$tarball" ] || die "artifact not found: $RUNNER_MCP_DIST/$tarball"
-    cp "$RUNNER_MCP_DIST/$tarball" "$WORKDIR/$tarball"
-    [ -f "$RUNNER_MCP_DIST/SHA256SUMS" ] && cp "$RUNNER_MCP_DIST/SHA256SUMS" "$WORKDIR/SHA256SUMS" || true
+    cp "$RUNNER_MCP_DIST/SHA256SUMS" "$WORKDIR/SHA256SUMS" || die "SHA256SUMS unavailable"
   else
     # GitHub Releases. Build a direct download URL -- a pinned version uses
     # the tag path; "latest" uses the latest-release redirect path.
@@ -120,9 +117,18 @@ fetch_payload() {
     else
       base="https://github.com/$REPO/releases/download/v${RUNNER_MCP_VERSION}"
     fi
+    download "$base/SHA256SUMS" "$WORKDIR/SHA256SUMS" || die "SHA256SUMS unavailable"
+  fi
+  if [ "$RUNNER_MCP_VERSION" = latest ]; then
+    RUNNER_MCP_VERSION=$(sed -n "s/^.*  ${TOOL}-\([0-9.]*\)-${PLATFORM}\.tar\.gz$/\1/p" "$WORKDIR/SHA256SUMS")
+  fi
+  case "$RUNNER_MCP_VERSION" in ""|*[!0-9.]*) die "expected one numeric Runner version" ;; esac
+  tarball="${TOOL}-${RUNNER_MCP_VERSION}-${PLATFORM}.tar.gz"
+  if [ -n "${RUNNER_MCP_DIST:-}" ]; then
+    cp "$RUNNER_MCP_DIST/$tarball" "$WORKDIR/$tarball" || die "artifact not found: $tarball"
+  else
     step "Downloading $tarball from GitHub Releases"
-    download "$base/$tarball"      "$WORKDIR/$tarball"      || die "failed to download $tarball"
-    download "$base/SHA256SUMS"    "$WORKDIR/SHA256SUMS"    || die "SHA256SUMS unavailable"
+    download "$base/$tarball" "$WORKDIR/$tarball" || die "failed to download $tarball"
   fi
 
   verify_checksum "$WORKDIR" "$tarball"
@@ -168,7 +174,7 @@ verify_checksum() {
   dir="$1"; file="$2"
   [ -f "$dir/SHA256SUMS" ] || { die "no SHA256SUMS"; }
   step "Verifying checksum"
-  expected="$(grep " $file\$" "$dir/SHA256SUMS" 2>/dev/null | awk '{print $1}' | head -n1)"
+  expected="$(awk -v file="$file" '$2 == file {print $1}' "$dir/SHA256SUMS")"
   [ -n "$expected" ] || { die "no checksum entry for $file"; }
   if need sha256sum;   then actual="$(sha256sum "$dir/$file" | awk '{print $1}')"
   elif need shasum;    then actual="$(shasum -a 256 "$dir/$file" | awk '{print $1}')"
@@ -189,8 +195,9 @@ link_clis() {
     target="$INSTALL_DIR/${spec#*:}"
     if [ -e "$target" ]; then
       chmod +x "$target" 2>/dev/null || true
-      rm -f "$BIN_DIR/$link"
-      ln -s "$target" "$BIN_DIR/$link"
+      if ! links_into_install "$BIN_DIR/$link"; then
+        ln -s "$target" "$BIN_DIR/$link"
+      fi
       ok "Linked $BIN_DIR/$link"
     fi
   done
@@ -208,11 +215,11 @@ register_agents() {
 }
 
 links_into_install() {
-  link="$1"
-  [ -L "$link" ] || return 1
-  tgt="$(readlink "$link" 2>/dev/null || true)"
-  case "$tgt" in
-    "$INSTALL_DIR"/*) return 0 ;;
+  [ -L "$1" ] || return 1
+  tgt="$(readlink "$1" 2>/dev/null || true)"
+  case "${1##*/}" in
+    runner-cli) [ "$tgt" = "$INSTALL_DIR/bin/runner-cli" ] ;;
+    runnerlog) [ "$tgt" = "$INSTALL_DIR/lib/runnerlog" ] ;;
     *) return 1 ;;
   esac
 }
@@ -223,7 +230,10 @@ uninstall() {
   [ -n "$DO_REMOVE" ] || warn "DRY RUN -- nothing will be removed. Re-run with --yes to proceed."
   printf '\n'
 
-  if [ -n "$DO_REMOVE" ] && [ -f "$INSTALL_DIR/core/register.py" ]; then
+  if [ -d "$INSTALL_DIR" ] && { [ ! -f "$INSTALL_DIR/.runner-payload" ] || [ -L "$INSTALL_DIR" ]; }; then
+    die "Preserving unmarked or linked directory $INSTALL_DIR. Use its original uninstaller."
+  fi
+  if [ -n "$DO_REMOVE" ] && [ -z "${RUNNER_MCP_NO_REGISTER:-}" ] && [ -f "$INSTALL_DIR/core/register.py" ]; then
     python3 "$INSTALL_DIR/core/register.py" --remove
   fi
   # 1. install dir
@@ -263,6 +273,12 @@ do_install() {
   detect_platform
   info "Platform: $PLATFORM"
   check_deps
+  for name in runner-cli runnerlog; do
+    path="$BIN_DIR/$name"
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      links_into_install "$path" || die "$path belongs to another installation. Move it before installing Runner."
+    fi
+  done
   fetch_payload
   link_clis
   register_agents

@@ -448,3 +448,15 @@ func TestRemoteActionDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateLabelsOnlyDecorateViewport(t *testing.T) {
+	m := newModel("/here", "")
+	m.jobsVP = viewport.New(40, 6)
+	m.jobs = []runSummary{{RunID: "id-a1b2", Name: "build"}, {RunID: "id-c3d4", Name: "build"}, {RunID: "id-abcd", Name: "serve"}}
+	m.selectedIdx = 1
+	m.refreshJobsViewport(true)
+	got := m.jobsVP.View()
+	if !strings.Contains(got, "build · a1b2") || !strings.Contains(got, "build · c3d4") || strings.Contains(got, "abcd") || m.selectedJob().RunID != "id-c3d4" || m.selectedJob().Name != "build" {
+		t.Fatal(got)
+	}
+}

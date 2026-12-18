@@ -2,7 +2,7 @@
 # runnerlog.sh -- bash sourceable helpers for the runner protocol.
 #
 # Source this file at the top of your script (call `runner_helpers` via the
-# MCP, or `runner-mcp helpers`, to get the exact absolute path for your
+# MCP, or the core CLI’s `helpers` command, to get the exact absolute path for your
 # install):
 #     source "${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp/lib/runnerlog.sh"
 #

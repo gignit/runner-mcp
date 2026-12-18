@@ -466,9 +466,7 @@ def _attach_turn(response, meta, terminal, turn):
                 # the per-call hint storm that lived in the old design.
                 response["transcriptHint"] = (
                     "finalReply.text is the sub-agent's complete answer. "
-                    "Full rendered transcript with every tool input/output "
-                    "is on disk at stdout.log -- use runner_grep or "
-                    "runner_section for specific detail."
+                    "Use runner_grep on stdout for rendered progress and replies, or stderr for raw events."
                 )
 
             pg = agent_compact.get("progress")

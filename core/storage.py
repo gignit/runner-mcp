@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import uuid
@@ -49,16 +50,19 @@ def _ensure_in_git_exclude(git_root: Path, entry: str) -> None:
     exclude file to block a run).
     """
     git_exclude = git_root / ".git" / "info" / "exclude"
-    if not git_exclude.parent.exists():
-        return
     try:
-        if not git_exclude.exists():
-            git_exclude.parent.mkdir(parents=True, exist_ok=True)
-            git_exclude.touch()
-        try:
-            content = git_exclude.read_text(encoding="utf-8")
-        except OSError:
-            content = ""
+        if (git_root / ".git").is_file():
+            # Worktrees and submodules have a gitfile. Ask Git for the shared exclude path.
+            result = subprocess.run(
+                ["git", "-C", str(git_root), "rev-parse", "--git-path", "info/exclude"],
+                env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                capture_output=True,
+                timeout=3,
+                check=True,
+            )
+            git_exclude = git_root / os.fsdecode(result.stdout).rstrip("\r\n")
+        git_exclude.parent.mkdir(parents=True, exist_ok=True)
+        content = git_exclude.read_bytes().decode("utf-8", errors="replace") if git_exclude.exists() else ""
         for line in content.splitlines():
             stripped = line.strip()
             if stripped == entry or stripped == "/" + entry:
@@ -67,7 +71,7 @@ def _ensure_in_git_exclude(git_root: Path, entry: str) -> None:
             if content and not content.endswith("\n"):
                 f.write("\n")
             f.write(entry + "\n")
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         pass
 
 

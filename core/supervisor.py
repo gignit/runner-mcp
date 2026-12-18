@@ -235,12 +235,11 @@ def _finalize_run(
             else parse_events(stdout_path, parser_hint=meta.get("parser", "auto"))
         )
         sections = build_sections(events)
-        any_failed = any(s.status == "failed" for s in sections)
-        any_open = any(s.status == "running" for s in sections)
+        # A wrapper can exit zero after emitting a fatal marker or leaving a section incomplete.
+        any_failed = any(e.kind == "fail" for e in events) or any(s.status != "ok" for s in sections)
     except Exception as exc:
         update_run(meta_path.parent, meta, fatalMsg=f"Output parser failed: {exc}")
         any_failed = True
-        any_open = False
 
     with run_lock(meta_path.parent):
         expected = meta.get("generation")
@@ -255,7 +254,7 @@ def _finalize_run(
         meta["endedAt"] = ended_at
         meta["exitCode"] = rc
         meta["state"] = "exited"
-        if rc != 0 or any_failed or any_open:
+        if rc != 0 or any_failed:
             meta["result"] = "failed"
         else:
             meta["result"] = "success"

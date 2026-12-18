@@ -15,7 +15,7 @@
 #   2. Installs the payload into ~\.local\share\runner-mcp (XDG_DATA_HOME\runner-mcp
 #      when that is set) -- the same layout as macOS/Linux, and deliberately not
 #      %LOCALAPPDATA%: the Microsoft Store Python virtualizes AppData and would not
-#      see files put there. The previous install is retained beside the new installation.
+#      see files put there. Unmarked installations are retained beside the new installation.
 #   3. Records the verified Python 3 in python.path (python3 on Windows is often the
 #      Microsoft Store stub) and puts runner-cli.exe + runnerlog.cmd in ~\.local\bin
 #      (where Claude Code's own Windows installer puts claude.exe), adding it to the
@@ -31,7 +31,7 @@
 param(
     [switch]$Uninstall,
     [switch]$Yes,
-    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.0" }),
+    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.1" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
     [switch]$NoRegister
 )
@@ -120,38 +120,49 @@ function Test-Deps {
 
 # --- Fetch + verify ----------------------------------------------------------
 function Get-Payload($platform, $work) {
-    $zip = "$Tool-$Version-$platform.zip"
-    $zipPath = Join-Path $work $zip
     $sums = Join-Path $work "SHA256SUMS"
     if ($Dist) {
         Step "Using local artifact dir: $Dist"
-        $src = Join-Path $Dist $zip
-        if (-not (Test-Path $src)) { Die "artifact not found: $src" }
-        Copy-Item $src $zipPath
         if (Test-Path (Join-Path $Dist "SHA256SUMS")) { Copy-Item (Join-Path $Dist "SHA256SUMS") $sums }
     } else {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $base = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download" } else { "https://github.com/$Repo/releases/download/v$Version" }
-        Step "Downloading $zip from GitHub Releases"
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$zip" -OutFile $zipPath
         try { Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums } catch { Die "SHA256SUMS unavailable" }
     }
-    if (Test-Path $sums) {
-        Step "Verifying checksum"
-        $line = Get-Content $sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($zip))$" } | Select-Object -First 1
-        if ($line) {
-            $expected = ($line -split '\s+')[0].ToLower()
-            $actual = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-            if ($expected -ne $actual) { Die "checksum mismatch for $zip (expected $expected, got $actual)" }
-            Ok "Checksum verified"
-        } else { Die "no checksum entry for $zip" }
-    } else { Die "no SHA256SUMS" }
+    if (-not (Test-Path $sums)) { Die "no SHA256SUMS" }
+    if ($Version -eq "latest") {
+        $versions = @(Get-Content $sums | ForEach-Object {
+            if ($_ -match "\s+$Tool-([0-9.]+)-$platform\.zip$") { $Matches[1] }
+        })
+        if ($versions.Count -ne 1) { Die "expected one Runner version" }
+        $script:Version = $versions[0]
+    }
+    if ($Version -notmatch '^[0-9.]+$') { Die "expected a numeric Runner version" }
+    $zip = "$Tool-$Version-$platform.zip"
+    $zipPath = Join-Path $work $zip
+    if ($Dist) {
+        Copy-Item -LiteralPath (Join-Path $Dist $zip) -Destination $zipPath
+    } else {
+        Step "Downloading $zip from GitHub Releases"
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/$zip" -OutFile $zipPath
+    }
+    Step "Verifying checksum"
+    $lines = @(Get-Content $sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($zip))$" })
+    if ($lines.Count -ne 1) { Die "expected one checksum entry for $zip" }
+    $expected = ($lines[0] -split '\s+')[0].ToLower()
+    $actual = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+    if ($expected -ne $actual) { Die "checksum mismatch for $zip (expected $expected, got $actual)" }
+    Ok "Checksum verified"
     return $zipPath
 }
 
 # Windows permits renaming a running runner-cli.exe before replacement.
 function Move-Aside($exe) {
-    if (Test-Path $exe) { Rename-Item $exe ((Split-Path $exe -Leaf) + ".old-" + [DateTime]::Now.Ticks) }
+    if (Test-Path $exe) {
+        $old = "$exe.old-$([guid]::NewGuid())"
+        Move-Item -LiteralPath $exe -Destination $old
+        return $old
+    }
 }
 
 function Install-Payload($zipPath, $work) {
@@ -190,10 +201,14 @@ function Install-Payload($zipPath, $work) {
 function Install-Clis {
     Step "Putting the CLIs on PATH ($BinDir)"
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-    Get-ChildItem $BinDir -Filter "runner-cli.exe.old-*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $exe = Join-Path $BinDir "runner-cli.exe"
-    Move-Aside $exe
-    Copy-Item (Join-Path $PayloadBin "runner-cli.exe") $exe
+    $old = Move-Aside $exe
+    try { Copy-Item (Join-Path $PayloadBin "runner-cli.exe") $exe }
+    catch {
+        if ($old) { Move-Item -LiteralPath $old -Destination $exe -Force }
+        throw
+    }
+    if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
     Ok "Copied $exe"
     $shim = "@echo off`r`nrem runner-mcp shim`r`n""$InstallDir\lib\runnerlog.cmd"" %*`r`nexit /b %ERRORLEVEL%`r`n"
     [IO.File]::WriteAllText((Join-Path $BinDir "runnerlog.cmd"), $shim)
@@ -216,7 +231,8 @@ function Register-Agents {
 
 function Test-OursInBin($name) {
     $p = Join-Path $BinDir $name
-    if (-not (Test-Path $p)) { return $false }
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+    if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
     if ($name -eq "runnerlog.cmd") { return [bool](Select-String -Path $p -SimpleMatch "rem runner-mcp shim" -Quiet) }
     $mine = Join-Path $PayloadBin $name
     if (-not (Test-Path $mine)) { return $false }
@@ -229,7 +245,13 @@ function Invoke-Uninstall {
     if (-not $Yes) { Warn "DRY RUN -- nothing will be removed. Re-run with -Yes to proceed." }
     Write-Host ""
     $register = Join-Path $InstallDir "core\register.py"
-    if ($Yes -and (Test-Path $register)) {
+    if (Test-Path $InstallDir) {
+        if (-not (Test-Path (Join-Path $InstallDir ".runner-payload") -PathType Leaf) -or
+            ((Get-Item -LiteralPath $InstallDir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Die "Preserving unmarked or linked directory $InstallDir. Use its original uninstaller."
+        }
+    }
+    if ($Yes -and -not $NoRegister -and -not $env:RUNNER_MCP_NO_REGISTER -and (Test-Path $register)) {
         $python = Find-Python
         & $python $register --remove
         if ($LASTEXITCODE -ne 0) { Die "Could not remove registrations" }
@@ -270,6 +292,13 @@ function Invoke-Install {
     $platform = Get-Platform
     Info "Platform: $platform"
     Test-Deps
+    # Compare against the previous payload before replacing it.
+    foreach ($name in @("runner-cli.exe", "runnerlog.cmd")) {
+        $path = Join-Path $BinDir $name
+        if ((Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) -and -not (Test-OursInBin $name)) {
+            Die "$path belongs to another installation. Move it before installing Runner."
+        }
+    }
     $work = Join-Path ([IO.Path]::GetTempPath()) ("runner-mcp-install-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {

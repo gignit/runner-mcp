@@ -11,7 +11,6 @@ from typing import Any
 from .commands import (
     _build_command_gate,
     _derive_name,
-    _next_unique_name,
     analyze_command,
 )
 from .lifecycle import run_alive, stop_process
@@ -87,15 +86,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     rdir.mkdir(mode=0o700, parents=True, exist_ok=False)
 
     started_at = int(time.time())
-    # Resolve a unique name. Auto-derived names always get a -NNNN suffix
-    # so common cmds (go test, make reinstall) don't all collide as "go-test".
-    # Explicit names are only suffixed if they collide with existing runs in
-    # the same project root -- otherwise the agent's chosen name is honored
-    # exactly. Allows runner_list filtering to see distinct runs even when
-    # 20+ go-test runs were issued in a session.
-    name_explicit = bool(args.name)
-    base_name = args.name or _derive_name(cmd_to_run)
-    name = _next_unique_name(run_root, base_name, always_suffix=not name_explicit, origin=origin)
+    name = args.name or _derive_name(cmd_to_run)
     parser_choice = getattr(args, "parser", None) or "auto"
 
     # Pre-write meta so status calls work immediately, even before the

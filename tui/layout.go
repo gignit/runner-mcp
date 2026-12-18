@@ -211,8 +211,16 @@ func (m *model) refreshLogViewports() {
 }
 
 func (m *model) refreshJobsViewport(ensureSelectionVisible bool) {
+	// Only decorate the display copy. Actions always use the complete run ID.
+	counts := make(map[string]int, len(m.jobs))
+	for _, job := range m.jobs {
+		counts[job.Name]++
+	}
 	var lines []string
 	for i, job := range m.jobs {
+		if counts[job.Name] > 1 && len(job.RunID) >= 4 {
+			job.Name += " · " + job.RunID[len(job.RunID)-4:]
+		}
 		lines = append(lines, m.renderJobLine(i, job))
 	}
 	if len(lines) == 0 {

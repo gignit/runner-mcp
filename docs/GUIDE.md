@@ -4,14 +4,14 @@
 
 - Run the original command with `runner_start`. Builds and tests block by default. If `stillRunning`, repeat `runner_status` with the same `runId` until `terminal`.
 - For a service, use `blocking:false`. Match its actual ready line with `runner_wait_for`, then check `runner_status` with `wait:false` for state, result, exit code and endpoints. An early banner can match before a failure. A timeout, cancelled call or disconnect ends the wait and leaves the command running independently.
-- Recover IDs with `runner_list`. Refresh a service with `runner_restart` under the same ID to avoid duplicates. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge drops completed remote references only. An explicit ID removes the completed run and reference.
+- Recover IDs with `runner_list` (newest `startedAt` first). Names can repeat. Use the full run ID for actions. Refresh a service with `runner_restart` under the same ID to avoid duplicates. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge deletes eligible local runs and local references, keeping remote logs. An explicit ID deletes the completed run and its reference.
 - Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Pass `since` to replay earlier events.
 
 ## Output and scripts
 
 Capture the full command before filtering so failures and exit codes survive. Search with `runner_grep` or embed `grep` in status or section calls. The command gate flags local filter pipes and chains. Use the returned split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
 
-For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Reserve `noScrub:true` for deliberate verbatim execution.
+For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
 
 The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
@@ -25,7 +25,7 @@ Go and pytest output are detected near the start of stdout. Force `parser:"pytes
 
 ## Agent conversations
 
-Use `research_and_code_assistant_agent` with `ask`. Choose a backend on the first turn. Use `listModels:true` for model guidance. For parallel work, partition files, dispatch with `blocking:false` and poll each `runId` alone.
+Use `research_and_code_assistant_agent` with `ask`. Choose a backend on the first turn. Use `listModels:true` for model guidance. Delegated agents can act without confirmation. Use trusted projects. For parallel work, partition files, dispatch with `blocking:false` and poll each `runId` alone.
 
 - Read `finalReply.text`. For agents, `terminal` and `result` follow `agent.turnState` (complete, interrupted or failed). The process may still be shutting down. A complete reply needs no further poll. Check `runner_list` for `processLingering` or `stalled` and `idleSec`.
 - A new `ask` with `runId` immediately interrupts the active turn. If no provider session ID was captured, `agent.contextReset` warns that the replacement starts without prior memory. To stop without redirecting, use `runner_kill`. Resume an interrupted session with a fresh ask. Restate important file locations after context compaction.

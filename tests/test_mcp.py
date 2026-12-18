@@ -131,6 +131,60 @@ class StdioTests(unittest.TestCase):
         self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
         self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
 
+    def test_parallel_names_and_restarts(self):
+        for i in range(4):
+            self.send(
+                dict(
+                    id=f"parallel-{i}",
+                    method="tools/call",
+                    params=dict(name="runner_start", arguments=dict(cmd="echo hello", name="build")),
+                )
+            )
+        runs = []
+        for _ in range(4):
+            result = json.loads(self.server.stdout.readline())["result"]
+            self.assertFalse(result["isError"], result)
+            run = json.loads(result["content"][0]["text"])
+            runs.append(run)
+            self.assertEqual(run["name"], "build")
+        self.assertEqual(len({run["runId"] for run in runs}), 4)
+        self.assertEqual(len(self.call("runner_list", name="^build$")), 4)
+        auto = self.call("runner_start", cmd="echo hello")
+        self.assertEqual(auto["name"], "echo-hello")
+        original = runs[0]
+        again = self.call("runner_restart", runId=original["runId"])
+        self.assertEqual(again["name"], original["name"])
+        self.call("runner_status", runId=original["runId"], wait=True)
+
+    def test_fatal_marker_and_unknown_section_cannot_be_purged_as_success(self):
+        for output in [
+            '{"v":"fail","msg":"bad input"}',
+            '{"v":"section_start","name":"compile"}\n::run:: {"v":"section_end","name":"compile","status":"unknown"}',
+        ]:
+            result = self.call("runner_start", cmd=self.script(f"print({('::run:: ' + output)!r})"))
+            self.assertEqual(result["exitCode"], 0)
+            self.assertEqual(result["result"], "failed")
+        self.assertFalse(self.call("runner_purge", result="success")["purged"])
+        self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 2)
+
+    @unittest.skipUnless(os.name == "posix", "Bash examples")
+    def test_documented_build_scripts_propagate_failures(self):
+        helpers = self.call("runner_helpers")
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        example = (
+            readme.split("### 3. Instrumented scripts", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+        )
+        (self.root / "go").write_text("#!/bin/sh\nexit 17\n")
+        (self.root / "go").chmod(0o755)
+        (self.root / "runnerlog").symlink_to(ROOT / "lib/runnerlog")
+        (self.root / "runner-mcp").symlink_to(ROOT, target_is_directory=True)
+        for body in (example, helpers["cli"]["snippet"], helpers["bash"]["snippet"]):
+            (self.root / "example.sh").write_text('export PATH="$PWD:$PATH" XDG_DATA_HOME="$PWD"\n' + body)
+            data = self.call("runner_start", cmd="bash example.sh")
+            self.assertEqual(
+                (data["exitCode"], data["result"], data["sectionsFailed"]), (17, "failed", 1), data
+            )
+
     def test_restart_keeps_relative_working_directory_across_clients(self):
         other = self.root / "other"
         for base, message in [(self.root, "original"), (other, "different")]:
@@ -675,6 +729,7 @@ else:
                 cli.chmod(0o755)
                 first = self.call(AGENT, agent=name, ask="fixture first", cwd="workspace", blocking=False)
                 rid = first["runId"]
+                self.assertEqual(first["name"], f"{name}-agent")
                 self.assertEqual(Path(first["runRoot"]), workspace / ".runner" / rid)
                 self.assertTrue(first["remoteSession"])
                 self.assertIn(rid, [run["runId"] for run in self.call("runner_list")])

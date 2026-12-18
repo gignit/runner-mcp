@@ -1,36 +1,62 @@
-# Runner 1.0
+# Runner MCP
 
-Runner lets an MCP client launch commands, inspect structured logs, manage
-long-running services and continue conversations with coding agents. Each run
-gets a durable ID. The CLI, MCP client and terminal UI share that run.
+Run commands and collaborate with coding agents from an MCP client. The
+`runner-cli` terminal UI shows the same jobs, logs and prompts. Commands
+can keep running when the client disconnects.
 
-See the [feature comparison and verification](PARITY.md) for changes from the original Runner.
+## Install
 
-## Build and install
+Use Python 3.10 or later with SQLite and a Python interpreter you intend to
+keep. The installer records its path for GUI clients. Install and authenticate
+the agent CLIs you want to use. Runner itself does not require Node.
 
-Use Python 3.10+ with SQLite, `/bin/bash`, Go (see `tui/go.mod`) and Make on macOS or Linux.
+**Use trusted projects.** A delegated agent can run commands and modify files
+without further approval. Prompts and logs can contain private data.
+If upgrading from the original Node bridge, finish or stop its services
+first. This version starts with a separate run history.
+
+For a published version, download the appropriate installer from
+[GitHub Releases](https://github.com/gignit/runner-mcp/releases), review it,
+and run `sh install.sh` on macOS or Linux, or `.\install.ps1` in Windows
+PowerShell. The installer downloads the matching archive and checks its
+SHA-256 digest. Source builds also need Go 1.25+ and, on Unix, Make and Bash.
+
+From a source checkout on macOS or Linux, run
 
 ```sh
 make check
-make doctor
 make install
 ```
 
-Install with a Python interpreter you intend to keep. Runner records its
-absolute path so GUI clients can launch it even with a minimal PATH. If you
-delete that interpreter, rerun the installer with a working Python.
+On Windows, use `.\build.ps1 -Install`. Git Bash is recommended.
+See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
-For Windows use PowerShell and `./build.ps1 -Install`. The installer checks
-the package checksum. The default install directory is
-`~/.local/share/runner-mcp`. The installer tests for each CLI on PATH
-before registering Runner with OpenCode, Claude Code, Codex, GitHub Copilot
-or Grok. Editor registration uses existing profile directories. Restart
-the MCP client after installing. Run `make doctor` in the checkout to check
-paths and available agents. For the installed build run
-`python3 ~/.local/share/runner-mcp/core/runner_core.py diagnostics`. No Node runtime is required by Runner.
+The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
+`~/.local/share/runner-mcp`) and the CLIs in `~/.local/bin`. It checks PATH
+before registering with OpenCode, Claude Code, Codex, GitHub Copilot and
+Grok. It also checks for existing VS Code, Insiders and Cursor profiles.
+These are MCP clients. The four delegation backends are listed below.
+Set `RUNNER_MCP_NO_REGISTER=1` to skip registration.
 
-Use `sh install.sh --uninstall` for a preview, then add `--yes` to remove
-the installation. Project logs and state remain on disk.
+Restart your MCP client. Ask it to call `runner_start` with `cmd: "echo hello"`,
+then open `runner-cli` in that project. If a CLI is missing, check PATH and
+run `make doctor` in the checkout. To check the installed build on Unix, run
+
+```sh
+python3 "${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp/core/runner_core.py" diagnostics
+```
+
+Rerun the installer if you remove the recorded interpreter. Preview removal
+with `sh install.sh --uninstall` or `.\install.ps1 -Uninstall`. Add `--yes`
+or `-Yes` respectively to remove the managed install. Logs and state remain.
+
+## Packaging a release
+
+`make package` checks the checkout and builds macOS, Linux and Windows
+archives for AMD64 and ARM64, checksums and both installers in `dist/`.
+It publishes nothing. For maintainers, `make release` publishes the committed
+snapshot. Push the intended commit first. A dirty checkout, a tag pointing
+to a different commit or an existing release stops publication.
 
 ## Design and storage
 
@@ -53,10 +79,25 @@ independent per project and reader label.
 A conversation keeps one transcript. On continuation a known backend session
 directory takes precedence, followed by an explicit `cwd`, then the saved
 directory. Restarting a command reuses its original execution directory.
-Bulk purge in A drops eligible references only. Purging the completed run
-by ID or purging its history in B also removes the matching reference.
-Unavailable references remain visible until the project returns or you
-purge the reference by ID without filters.
+**Purge scope matters.** Bulk purge in A deletes eligible local runs and
+removes references to eligible runs in B. It leaves B's logs in place.
+Purging the completed run by ID from either project, or bulk purging it in
+B, removes the run and its reference. Active runs stay. Unavailable
+references remain visible until the project returns or you purge that ID
+without filters, which removes just the unavailable reference.
+
+Names are labels. Runner preserves a supplied name and derives omitted
+names from the command or agent. Multiple runs can share the same name.
+The TUI displays the last four ID characters beside duplicate names as
+a visual hint. Use the full run ID for actions. A restart or follow-up
+retains both the name and ID. `runner_list` sorts by `startedAt`, newest
+first. This is the current start time in Unix seconds. For a restarted
+command or continued conversation, the ID still dates from first creation.
+Inspect the command, prompt or output if multiple starts share a second.
+
+Runner tries to add `.runner` to Git's local exclude file, including for
+linked worktrees. Check `git status` before committing, especially if Git
+or its exclude file was unavailable when the run started.
 
 Outside Git, runs live under `$XDG_STATE_HOME/runner-mcp/runs`.
 The SQLite lookup index lives alongside that directory. The default state
@@ -65,10 +106,6 @@ does not import earlier runs. Stop older services before upgrading.
 Installers retain unmarked installations in a sibling directory. From 1.0.5,
 the installer marks its program files and removes the replaced payload after
 a successful swap. Existing backups are left alone.
-
-Treat commands and delegated agents as trusted local code. They can write
-files and may run with automatic permissions. Prompts, transcripts and
-command output may contain sensitive data.
 
 ## Extending Runner
 
@@ -87,10 +124,9 @@ RUNNER_LIVE_COPILOT=1 RUNNER_TEST_ROOT="$HOME/.local/share/runner-mcp" python3 t
 
 ## TUI interface (`runner-cli`)
 
-`runner-cli` is an interactive TUI getting visibility into the processes
-currently running, failed, and successful, full command input+parameters,
-stdout/stderr logs, and the same mcp tools the agent has to restart tasks
-and kill jobs.
+Run the TUI from your project to watch input, stdout and stderr. Viewing
+logs does not consume status events. The Status action uses its own
+`runner-cli` cursor.
 
 ```sh
 runner-cli
@@ -105,8 +141,6 @@ runner-cli
   `Tab` cycles actions, `a` toggles auto-selection, `Enter` opens the
   selected action, mouse clicks select. During Status and Wait-for,
   `Esc` stops the wait and leaves the job alone. Kill explicitly stops the selected job.
-- **Data Location** stored in the `<git-root>/.runner/` idempotently
-  added to `git/info/exclude` to be automatically ignored by git.
 
 <p align="center">
   <img src="docs/assets/1-runner-cli-failed-job-overview.webp" width="900" alt="runner-cli TUI showing the run list with a selected failed job and its captured stdout/stderr panels"><br>
@@ -123,10 +157,11 @@ runner-cli
   <em>A successful run with its complete output captured and replayable.</em>
 </p>
 
-## AGENT INSTRUCTIONS
+## Agent workflows
 
-Use the `runner guide` to learn how to use runner (full text in
-`docs/GUIDE.md`) is the deeper reference. The core workflows:
+The [agent guide](docs/GUIDE.md) is also available through `runner_guide`
+and the MCP resource `runner://guide`. The examples below use MCP tool
+names and arguments.
 
 ### 1. Client / server dev loop (background services)
 
@@ -167,9 +202,9 @@ runner_start { cmd: "npm run build" }
 `blocking: true` (default) holds the response until the run is terminal;
 if it's still running when the wait window elapses, you get
 `stillRunning: true` and just call `runner_status { runId }` until
-`terminal: true`. No sleeps, no timing decisions. The terminal response
-carries `result`, `exitCode`, `stdoutTail`, `warnings` (ERROR/FAIL/panic
-lines even when exit code is 0), and `endpoints`.
+`terminal: true`. Check `result` and `exitCode`. Short output is in `stdout`.
+Long output uses `stdoutHead` and `stdoutTail`. Warnings and endpoints appear
+when detected.
 
 **`go test` and `pytest` are auto-parsed** into a normalized,
 failure-first `testSummary` (same shape for both; only `framework`
@@ -211,8 +246,13 @@ output adapters.
 ```bash
 source "${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp/lib/runnerlog.sh"
 runnerlog_section_start build
-go build ./...
-runnerlog_section_end build ok exit=$?
+if go build ./...; then
+  runnerlog_section_end build ok exit=0
+else
+  rc=$?
+  runnerlog_section_end build failed exit=$rc
+  exit "$rc"
+fi
 ```
 
 You **never** write `::run::` protocol lines by hand. Always go
@@ -221,8 +261,7 @@ through a helper.
 ### 4. Agent collaboration (multi-turn)
 
 Delegate a self-contained task to a peer agent and hold a real
-conversation with it across turns -- it keeps context between messages,
-so it's a true collaborator rather than a single-use prompt.
+conversation across turns using the same run ID.
 
 ```
 # Start a conversation (returns a runId for the sub-agent run):
@@ -280,7 +319,7 @@ claude, a slug for codex, a model ID or `auto` for Copilot).
 `listModels: true` reports catalog coverage. For Copilot it lists `auto`,
 and the CLI's `/model` command shows your account's choices. Claude runs
 unattended with `--dangerously-skip-permissions` and can discover the
-MCP servers configured for the CLI. Copilot runs
+MCP servers configured for the CLI. Codex runs with `--dangerously-bypass-approvals-and-sandbox`. Copilot runs
 with `--allow-all-tools` and resumes the saved session by UUID.
 Sessions started outside runner can be adopted -- opencode `ses_...` ids
 and Claude/Codex/Copilot UUIDs, including from another project (resumed in their
@@ -342,23 +381,12 @@ bypasses the gate and runs the exact string verbatim (e.g. a `cd x &&
 
 ### `.runner/scripts/` -- the home for multi-step runner scripts
 
-For anything beyond a single producer command, write a small script in your
-project's `.runner/scripts/` directory and run that. This directory:
+Use a script when commands need to share shell state. From the project
+root, create `.runner/scripts/` and write your script there. Call
+`runner_helpers` for example scripts and installed paths. For a nested
+working directory, give Bash the absolute script path.
 
-- is **already git-excluded** (it's under `.runner/`), so scripts never
-  show up as project noise;
-- lives next to your run data, so scripts are easy to find, copy, reuse,
-  and enhance;
-- is the **productive alternative to escaping a compound one-liner** -- you
-  write normal shell, and with the `runnerlog` helpers each step reports
-  structured status (`section_start` / `section_end` / `metric` / `event`),
-  which the runner surfaces as `failedSections`, per-section timing, and
-  metrics.
-
-Call `runner_helpers` for ready-to-paste bash/python/CLI instrumentation
-snippets and the exact paths, then:
-
-```sh
+```
 runner_start { cmd: "bash .runner/scripts/task.sh" }
 ```
 
