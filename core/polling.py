@@ -29,39 +29,8 @@ from .storage import (
 )
 from .waiting import wait_interval
 
-# Blocking-mode wait: 540s (9 min) for ALL blocking runs (sub-agent
-# turns, builds, tests, services, anything).
-#
-# WHAT THIS IS: an upper bound on how long ONE MCP call holds before
-# returning a status snapshot. NOT a timeout on the run itself.
-#
-# WHAT THIS IS NOT: this never kills the spawned process. A run lives
-# until it exits naturally, errors out, or the agent calls runner_kill
-# -- never because BLOCKING_WAIT_SEC elapsed. When the wait elapses,
-# the poll loop returns a `stillRunning: true` response and the spawned
-# process keeps going completely untouched. The agent calls the same
-# tool again to resume blocking. Same protocol as before; only the
-# default wait duration changed.
-#
-# Why 540: the installer registers the runner MCP server with
-# timeout=600000 (10 min) in opencode's config, so the MCP transport
-# holds calls for that long. 9 min < 10 min leaves headroom for
-# response serialize + transport overhead at the boundary. The poll
-# loop returns IMMEDIATELY when the run goes terminal, so a 5s build
-# returns in 5s, not 9 min. The long wait only matters when the run
-# is genuinely long-running, in which case holding the call saves the
-# calling agent from poll-bombing.
 
-
-# Poll cadence is ADAPTIVE -- see _next_poll_interval below. Constant
-# kept for the few external callers that reference it; new code should
-# rely on the helper. Rationale: a fixed 15s poll meant a 0.5s build
-# took 15s to return (one full sleep before the first state check).
-# Fast initial polling catches short runs immediately; slower polling
-# kicks in only once we know the run is long-lived.
-BLOCKING_POLL_SEC = 15
-
-
+# BLOCKING_WAIT_SEC limits one call. A timeout never stops the command.
 def _next_poll_interval(elapsed_sec: float) -> float:
     """Return how long to sleep before the next state check.
 

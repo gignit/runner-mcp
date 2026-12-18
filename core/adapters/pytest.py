@@ -20,15 +20,15 @@ _PYTEST_SUMMARY_LINE_RE = re.compile(r"^(FAILED|ERROR)\s+(\S+\.py::\S+?)(?:\s+-\
 #   banner (-v/default): "===== 1 failed, 10 passed in 145.68s ====="
 #   bare (-q):           "1 passed in 1.27s"
 # Capture the inner text (the count clauses + "in <dur>s") for both.
-_PYTEST_RESULT_RE = re.compile(r"^(?:=+\s+)?(.*?\bin\s+[\d.]+s.*?)(?:\s+=+)?$")
+_PYTEST_RESULT_RE = re.compile(r"^(?:=+\s+)?(.*?\bin\s+\d{1,12}(?:\.\d+)?s.*?)(?:\s+=+)?$")
 
 
 _PYTEST_COUNT_RE = re.compile(
-    r"(\d+)\s+(passed|failed|error|errors|skipped|xfailed|xpassed|deselected|warning|warnings)"
+    r"(?<!\d)(\d{1,12})\s+(passed|failed|error|errors|skipped|xfailed|xpassed|deselected|warning|warnings)"
 )
 
 
-_PYTEST_DUR_RE = re.compile(r"\bin\s+([\d.]+)s")
+_PYTEST_DUR_RE = re.compile(r"\bin\s+(\d{1,12}(?:\.\d+)?)s")
 
 
 # The FAILURES banner opens the detailed traceback section; the "E   ..."
@@ -187,6 +187,13 @@ class PytestAdapter(OutputAdapter):
         synthetic_session = list(files.keys()) == ["pytest session"] and not self._order
         counts_failed = self._counts.get("failed", 0) + self._counts.get("error", 0)
 
+        # Quiet and default output name only failures. Keep session totals
+        # separate so a passing test is never assigned to the wrong file.
+        counts = (
+            self._counts.get("passed", 0) + self._counts.get("xpassed", 0),
+            counts_failed,
+            self._counts.get("skipped", 0) + self._counts.get("xfailed", 0),
+        )
         for fname, nodeids in files.items():
             f_first = min((self._first_line.get(n, line_no) for n in nodeids), default=max(1, line_no - 1))
             if synthetic_session:
@@ -202,6 +209,7 @@ class PytestAdapter(OutputAdapter):
                     kind="section_start",
                     section=fname,
                     payload={"v": "section_start", "name": fname, "synth": "pytest"},
+                    suite_counts=counts if self._counts else None,
                 )
             )
 
@@ -252,9 +260,9 @@ class PytestAdapter(OutputAdapter):
                 metric_payload["testsFail"] = ffail
                 metric_payload["testsSkip"] = fskip
             elif synthetic_session:
-                metric_payload["testsPass"] = self._counts.get("passed", 0)
-                metric_payload["testsFail"] = counts_failed
-                metric_payload["testsSkip"] = self._counts.get("skipped", 0)
+                metric_payload["testsPass"], metric_payload["testsFail"], metric_payload["testsSkip"] = (
+                    counts
+                )
             out.append(
                 ParsedEvent(
                     line_no=line_no or f_first,

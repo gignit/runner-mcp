@@ -2,14 +2,14 @@
 
 ## Commands and services
 
-- Run the original command with `runner_start`. Builds and tests block by default. If `stillRunning`, repeat `runner_status` with the same `runId` until `terminal`.
+- Run the original command with `runner_start`. Blocking calls wait up to 540 seconds. If `stillRunning`, repeat `runner_status` with the same `runId` until `terminal`.
 - For a service, use `blocking:false`. Match its actual ready line with `runner_wait_for`, then check `runner_status` with `wait:false` for state, result, exit code and endpoints. An early banner can match before a failure. A timeout, cancelled call or disconnect ends the wait and leaves the command running independently.
-- Recover IDs with `runner_list` (newest `startedAt` first). Names can repeat. Use the full run ID for actions. Refresh a service with `runner_restart` under the same ID to avoid duplicates. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge deletes eligible local runs and local references, keeping remote logs. An explicit ID deletes the completed run and its reference.
-- Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Pass `since` to replay earlier events.
+- Recover IDs with `runner_list` (newest `startedAt` first). Names can repeat. Use the full run ID for actions. Restart a service with `runner_restart` to reuse its ID and clear logs. Use a fresh start to keep history. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge deletes eligible local runs and local references, keeping remote logs. An explicit ID deletes the completed run and its reference.
+- Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Replay events with `since:0`. If `delta.truncatedEvents` appears, pass `delta.cursor` as `since` for later lines.
 
 ## Output and scripts
 
-Capture the full command before filtering so failures and exit codes survive. Search with `runner_grep` or embed `grep` in status or section calls. The command gate flags local filter pipes and chains. Use the returned split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
+Capture the full command before filtering so failures and exit codes survive. For gaps in numbered output use `runner_grep`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Use the returned split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
 
 For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
 
@@ -19,7 +19,7 @@ The execution Git root holds `.runner/<runId>/` with metadata and logs. Across p
 
 Go and pytest output are detected near the start of stdout. Force `parser:"pytest"` for quiet runs whose summary appears late. Read `parserUsed` and `testSummary` first.
 
-- `status` can be `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Each pytest file counts as a package. If `perTestCountsAvailable:false`, use package totals. Check `unknownSections` for incomplete work.
+- `status` can be `running`, `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `unknownSections` for incomplete work.
 - Read `failures[].detail`. Use `logRef` or the supplied `nextCalls` with `runner_section` for traces. Green runs can include `slowestPackages`.
 - Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for full events. Failed adapter runs omit redundant warnings.
 

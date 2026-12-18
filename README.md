@@ -69,6 +69,8 @@ which calls the same Python commands. This keeps process and session policy
 in one place while preserving the existing terminal controls.
 
 The execution project's Git root holds each run under `.runner/<runId>/`.
+Runner writes both streams to `stdout.log` and `stderr.log` without a
+line or byte limit. Preview limits apply only to what clients display.
 Nested directories share that root. When A launches a command or agent in
 B, A stores only `reference.json`. Both projects can follow and control the
 same ID. A's TUI marks it with ↗ and shows the execution directory. B sees a
@@ -90,7 +92,8 @@ Names are labels. Runner preserves a supplied name and derives omitted
 names from the command or agent. Multiple runs can share the same name.
 The TUI displays the last four ID characters beside duplicate names as
 a visual hint. Use the full run ID for actions. A restart or follow-up
-retains both the name and ID. `runner_list` sorts by `startedAt`, newest
+retains both the name and ID. Restart clears command logs and event
+cursors. Start a new run with the same label to keep each result. `runner_list` sorts by `startedAt`, newest
 first. This is the current start time in Unix seconds. For a restarted
 command or continued conversation, the ID still dates from first creation.
 Inspect the command, prompt or output if multiple starts share a second.
@@ -119,7 +122,7 @@ how to interpret turn events. Add a fixture for both turns in
 To verify a local installation with two authenticated Copilot prompts, run
 
 ```sh
-RUNNER_LIVE_COPILOT=1 RUNNER_TEST_ROOT="$HOME/.local/share/runner-mcp" python3 tests/test_mcp.py -v
+RUNNER_LIVE_COPILOT=1 RUNNER_TEST_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp" python3 tests/test_mcp.py -v
 ```
 
 ## TUI interface (`runner-cli`)
@@ -161,7 +164,9 @@ runner-cli
 
 The [agent guide](docs/GUIDE.md) is also available through `runner_guide`
 and the MCP resource `runner://guide`. The examples below use MCP tool
-names and arguments.
+names and arguments. A blocking call waits up to 540 seconds. Clients may
+end their own waits earlier. Use `blocking: false` for long jobs if your
+client has a shorter timeout.
 
 ### 1. Client / server dev loop (background services)
 
@@ -199,54 +204,83 @@ runner_start { cmd: "pytest", cwd: "/path/to/project" }
 runner_start { cmd: "npm run build" }
 ```
 
-`blocking: true` (default) holds the response until the run is terminal;
-if it's still running when the wait window elapses, you get
-`stillRunning: true` and just call `runner_status { runId }` until
-`terminal: true`. Check `result` and `exitCode`. Short output is in `stdout`.
-Long output uses `stdoutHead` and `stdoutTail`. Warnings and endpoints appear
-when detected.
+When `stillRunning` is true, poll `runner_status` with the same ID. Check
+`terminal`, `result` and `exitCode`. For a completed plain command, each
+nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines in
+full. Longer streams show the first 80 and last 80 with a gap marker.
+Use `runner_grep` to search the full logs.
 
-**`go test` and `pytest` are auto-parsed** into a normalized,
-failure-first `testSummary` (same shape for both; only `framework`
-differs). Green collapses to counts; red inlines each failing test's
-assertion detail with a `logRef` and ready-to-run `runner_section`
-`nextCalls`:
+For structured events, `runner_status` keeps a cursor per project and
+reader. Supply a stable `agent` label for independent readers. If
+`delta.truncatedEvents` appears, pass `delta.cursor` as `since` to fetch
+later lines. Use `since: 0` to replay from the start. Events on the same
+line share a cursor. Use `runner_section` to inspect that section.
+
+**Go and pytest** return a compact `testSummary` in place of raw stdout.
+Here is an abbreviated failure response.
 
 ```json
-"testSummary": {
-  "framework": "go-test",
-  "status": "failed",
-  "packages": { "run": 5, "passed": 4, "failed": 1 },
-  "tests": { "passed": 89, "failed": 1, "skipped": 0 },
-  "failures": [
-    { "package": "example/pkg/store", "test": "TestEtag",
-      "detail": ["store_test.go:42: want 200, got 500"],
-      "logRef": { "section": "example/pkg/store", "fromLine": 40, "toLine": 55 } }
-  ],
-  "nextCalls": [
-    { "tool": "runner_section",
-      "args": { "runId": "...", "name": "example/pkg/store" } }
-  ]
+{
+  "testSummary": {
+    "framework": "go-test",
+    "status": "failed",
+    "packages": {
+      "run": 5,
+      "passed": 4,
+      "failed": 1
+    },
+    "tests": {
+      "passed": 89,
+      "failed": 1,
+      "skipped": 0,
+      "perTestCountsAvailable": true
+    },
+    "failures": [
+      {
+        "package": "example/pkg/store",
+        "test": "TestEtag",
+        "detail": [
+          "store_test.go:42: want 200, got 500"
+        ],
+        "logRef": {
+          "section": "example/pkg/store",
+          "fromLine": 40,
+          "toLine": 55
+        }
+      }
+    ],
+    "nextCalls": [
+      {
+        "tool": "runner_section",
+        "args": {
+          "runId": "...",
+          "name": "example/pkg/store"
+        }
+      }
+    ]
+  }
 }
 ```
 
-The raw per-package stream is suppressed for adapter runs (a 200-test run
-returns a handful of events, not 200); `verbose: true` or `runner_section`
-restores it. Field set evolves -- the tool descriptions and `runner_guide`
-are the source of truth.
+Check `tests.perTestCountsAvailable` before interpreting the counts.
+Ordinary Go output can report package success without naming individual
+tests. Run `go test -v` or `pytest -v` for per-test results. Quiet pytest
+output can name just the failed files. Suite totals come from its final
+result line when available. Use the supplied `nextCalls` to inspect a
+failure, or `verbose: true` for the detailed event stream.
 
 ### 3. Instrumented scripts (optional)
 
-If you write a script yourself, you can emit explicit
-`section_start` / `section_end` / `metric` / `event` / `fail` markers
-through the `runnerlog` helpers (bash sourceable, python module + CLI
-shim) -- giving the runner explicit structure rather than relying on
-output adapters.
+Call `runner_helpers` for the installed paths and Bash, Python, CLI and
+Windows PowerShell examples. Emit events and metrics inside the section
+they describe. Pass the complete message or section name as one argument,
+including any literal `=` characters. Extra fields follow as `key=value`.
 
 ```bash
 source "${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp/lib/runnerlog.sh"
 runnerlog_section_start build
 if go build ./...; then
+  runnerlog_event "stage=build complete"
   runnerlog_section_end build ok exit=0
 else
   rc=$?
@@ -255,8 +289,12 @@ else
 fi
 ```
 
-You **never** write `::run::` protocol lines by hand. Always go
-through a helper.
+Helpers write one line per event with the reserved `::run:: ` prefix.
+A malformed marker appears as a `malformed` event. Inspect its raw text
+with `runner_status` using `verbose: true` and `since: 0`. A fatal marker,
+failed section or unfinished section can make `result` failed even if the
+shell exits zero. The CLI and Python `fail` helpers exit with code 1.
+The sourced Bash function `runnerlog_fail` exits the calling script.
 
 ### 4. Agent collaboration (multi-turn)
 
@@ -334,31 +372,28 @@ these backends in workspaces you trust.**
 
 | Tool | Purpose |
 |------|---------|
-| `runner_guide` | Optional deeper reference. Each other tool's description is self-sufficient; reach for the guide when a response field needs context (e.g. unfamiliar `testSummary`, `suppressedTestEvents`, `warnings`, `stillRunning`). |
-| `runner_helpers` | Paths to the bash/python/CLI helpers + ready-to-paste snippets. Use when WRITING an instrumented script. |
-| `runner_start` | Spawn a command (runs it exactly, never rewritten). `blocking: true` (default) holds until terminal, else returns `stillRunning: true`. `blocking: false` for services. Gates filter pipes + multi-step chains: names the operator and returns the exact per-step split (or the script workflow); `noScrub: true` bypasses. Auto-detects known output formats. |
-| `runner_restart` | Kill + respawn under the SAME runId. Use this for services -- never `runner_start` twice. |
-| `runner_wait_for` | Block until a regex matches in stdout/stderr (or the run exits, or the wait window elapses). Use after a non-blocking start to wait for the service ready signal. Returns `matched` / `exited` / `timeout` -- **none of which is authoritative about the run** (see below); poll `runner_status` for the real state. |
-| `runner_status` | Delta-aware status. **Auto-waits for blocking-mode runs** so the agent's protocol is just "call until terminal:true". Returns immediately for services. Surfaces `testSummary`, `endpoints`, `restartCount`, `warnings`, `stdoutTail`. Optional embedded grep. |
-| `runner_section` | Drill into one section's structured detail. For go-test runs each section is a package; passing tests are filtered by default (verbose:true to see all). |
-| `runner_grep` | Regex search over `stdout.log` + `stderr.log` with line numbers and `-A`/`-B` context. |
-| `runner_list` | Scoreboard for the current project. Each entry: `state`, `lastLine`, `lastLineAgeSec`, `restartCount`, `stderrCount`, `endpoints`. Filters: `state`, `name` (regex/substring). |
-| `runner_kill` | SIGKILL the run's process group (on Windows: terminate the run's Job Object, i.e. the whole process tree). |
-| `runner_purge` | Remove run directories with a structured report. Bulk removes completed local runs and eligible remote references. `result: "success"`/`"failed"` filters by outcome. `olderThan: N` filters by age. `runId` removes one completed run and its reference. Active runs are never purged and are reported in `kept.active`. |
-| `research_and_code_assistant_agent` | Delegate to a peer agent and hold a multi-turn conversation. `ask` (new conversation) -> `runId`; pass `runId` + `ask` to continue the same conversation; pass `runId` alone to poll for the reply. `blocking: false` to dispatch in the background. Use `cwd` to delegate in another project. `agent: "opencode"` (default), `"claude"`, `"codex"`, or `"copilot"` picks the backend. |
+| `runner_guide` | Read the short agent guide. Also available as `runner://guide`. |
+| `runner_helpers` | Get installed helper paths and script examples. |
+| `runner_start` | Start a command in an existing `cwd`. Defaults to blocking. Set `blocking: false` for services. |
+| `runner_restart` | Relaunch a command with its saved ID, name and directory. Replaces the logs. |
+| `runner_wait_for` | Wait for a log pattern, exit or timeout. Check status to confirm readiness. |
+| `runner_status` | Read lifecycle state, event updates, output or test results. Defaults to the run's blocking mode. Use `wait: false` for a snapshot. |
+| `runner_section` | Inspect a section or test package, including events, metrics and the last 10 lines. `occurrence` starts at 1. Embedded `grep` searches the run. |
+| `runner_grep` | Search logs by regex with `A` lines of following context and `B` preceding. Agent searches default to the current turn. |
+| `runner_list` | List runs by start time, with health and the last stdout line when available. Filter by `name` or `state`. |
+| `runner_kill` | Stop the selected process group or Windows process tree. |
+| `runner_purge` | Remove completed history. Filter by `result` or `olderThan` in seconds. Bulk removal keeps remote logs. Explicit IDs delete the completed run itself. |
+| `research_and_code_assistant_agent` | Start with `ask`, poll with `runId` alone, redirect or continue with both. Use `listModels: true` for backend options. |
 
 ---
 
 ### Output adapters
 
-When stdout has no `::run::` markers in the first ~60 lines, registered
-output adapters get a chance to recognize the format. **`go-test` and
-`pytest` adapters ship today**, both producing the same normalized
-`testSummary`; the architecture is open for more (`jest`, `cargo test`,
-etc.). An adapter sniffs early lines, then synthesizes
-`section_start` / `event` / `metric` / `section_end` events for the
-rest of the system to consume. `runner_status.parserUsed`
-tells the agent which adapter (if any) built the structure.
+Runner checks the first 60 stdout lines for explicit markers before
+selecting a Go or pytest adapter. Use `parser: "pytest"` for quiet suites
+with a late summary, `"go-test"` to force Go or `"none"` to disable
+automatic adapters. Explicit markers still work. Check `parserUsed` in
+the response. Agent transcripts are separate from command events.
 
 ### Command gating (safety + correct usage)
 
@@ -369,7 +404,7 @@ executing:
 
 1. **Filter/pager pipes** (`| grep`, `| tail`, `| head`, ...) -- redundant
    (the runner already captures everything; use `runner_grep` /
-   `runner_section` / `stdoutTail`) and they hide output from the adapters.
+   `runner_section` / `stdout`) and they hide output from the adapters.
 2. **Multi-step chains** (`&&` / `||` / `;`) -- the gate names the operator
    and returns the exact per-step split or the `.runner/scripts/` workflow.
 
@@ -402,15 +437,24 @@ is this on?".
 
 ### Warning detection
 
-After every terminal run, stdout+stderr are scanned (last 1 MB each,
-bounded) for `ERROR` / `FAIL` / `panic:` / `fatal` / `Traceback ` /
-`connection refused` patterns. If any match, the response includes:
+Runner scans the last MiB of each stream for completed commands. It
+skips agent transcripts and failures already detailed by an adapter.
+Patterns include `ERROR` / `FAIL` / `panic:` / `fatal` / `Traceback ` /
+`connection refused` patterns. If any match, the response can include a warning like this.
 
 ```json
-"warnings": {
-  "count": 6,
-  "sample": [{ "stream": "stdout", "lineNo": 91, "line": "ERROR: ..." }],
-  "hint": "Output contains ERROR / FAIL / panic / fatal lines even though exit code may be 0..."
+{
+  "warnings": {
+    "count": 6,
+    "sample": [
+      {
+        "stream": "stdout",
+        "lineNo": 91,
+        "line": "ERROR: ..."
+      }
+    ],
+    "hint": "Output contains ERROR / FAIL / panic / fatal lines even though exit code may be 0..."
+  }
 }
 ```
 

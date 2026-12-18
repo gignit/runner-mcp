@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from .parsing import Section
@@ -16,14 +17,9 @@ def _build_test_summary(
     sections: list[Section],
     parser_used: str,
     failed_names: list[str],
+    suite_counts: tuple[int, int, int] | None = None,
 ) -> dict[str, Any]:
-    """Build the normalized, failure-proportional test summary for an
-    adapter-driven run (currently go-test).
-
-    The shape is framework-agnostic on purpose: `framework`, `packages`,
-    `tests`, `failures[]`, and `nextCalls`. A future pytest/vitest adapter
-    populates the same keys, so the agent-facing contract never changes
-    when a new adapter is added -- only the `framework` value differs.
+    """Normalize Go and pytest results for status and section drill-down.
 
     Green runs collapse to counts + a few slowest packages. Red runs inline
     each failing test's assertion detail (bounded) plus a logRef pointer
@@ -37,14 +33,16 @@ def _build_test_summary(
 
     for sec in sections:
         m = sec.metrics or {}
-        if "testsPass" in m or "testsFail" in m or "testsSkip" in m:
-            per_test_known = True
-            total_pass += int(m.get("testsPass", 0) or 0)
-            total_fail += int(m.get("testsFail", 0) or 0)
-            total_skip += int(m.get("testsSkip", 0) or 0)
+        if suite_counts is None and "testsPass" in m:
+            counts = (m["testsPass"], m.get("testsFail", 0), m.get("testsSkip", 0))
+            if all(isinstance(n, int) and n >= 0 for n in counts):
+                per_test_known = True
+                total_pass += counts[0]
+                total_fail += counts[1]
+                total_skip += counts[2]
 
         elapsed = m.get("elapsedSec")
-        if isinstance(elapsed, (int, float)) and elapsed > 0:
+        if isinstance(elapsed, (int, float)) and 0 < elapsed <= sys.float_info.max:
             slowest.append({"name": sec.name, "durationSec": round(float(elapsed), 3)})
 
         # Collect failing tests + their captured assertion-detail lines.
@@ -58,7 +56,7 @@ def _build_test_summary(
             for ev in sec.events:
                 if ev.get("eventKind") == "failure-detail" and ev.get("test"):
                     detail_by_test.setdefault(ev["test"], []).append(ev.get("msg", ""))
-                elif ev.get("testStatus") == "fail" and ev.get("test"):
+                elif ev.get("testStatus") in ("fail", "error") and ev.get("test"):
                     failing_tests.append(ev["test"])
 
             log_ref = {
@@ -114,6 +112,9 @@ def _build_test_summary(
         "packages": packages,
     }
 
+    if suite_counts is not None:
+        total_pass, total_fail, total_skip = suite_counts
+        per_test_known = True
     tests_block: dict[str, Any] = {
         "perTestCountsAvailable": per_test_known,
     }
@@ -154,7 +155,7 @@ def _build_test_summary(
     # Status: distinguish real outcomes so an agent never misreads a clean
     # multi-package run (no -v) as "no tests ran" -- nor a mid-run poll (with
     # in-flight packages) as "all passed".
-    if pkg_failed > 0:
+    if pkg_failed > 0 or total_fail > 0:
         # A failure is authoritative even if other packages are still running.
         summary["status"] = "failed"
     elif pkg_incomplete > 0:
@@ -163,6 +164,8 @@ def _build_test_summary(
         # terminal say whether the process is done; this says the test
         # outcome is still open.
         summary["status"] = "running"
+    elif suite_counts == (0, 0, 0):
+        summary["status"] = "no_tests"
     elif per_test_known and total_pass > 0:
         summary["status"] = "passed"
     elif len(sections) > 0:

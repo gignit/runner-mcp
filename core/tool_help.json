@@ -2,7 +2,7 @@
   "runner_guide": ["Optional reference for workflows, storage, test summaries and session recovery.", {}],
   "runner_helpers": ["Get runnerlog paths and snippets for instrumenting scripts with sections, events and metrics.", {}],
   "runner_start": [
-    "Run a command with full log capture. Returns runId and structured results. Use blocking:false for services, then runner_wait_for. Poll runner_status if stillRunning. Runs survive disconnect. Filter after capture with runner_grep. Local filter pipes and command chains are gated.",
+    "Run a command with full log capture. Returns runId and structured results. Use blocking:false for services, then runner_wait_for. Poll runner_status if stillRunning. Disconnect leaves jobs running except on job-bound Windows hosts. Filter after capture with runner_grep. Local filter pipes and command chains are gated.",
     {
       "cmd": "Shell command, including quoted SSH commands.",
       "cwd": "Execution directory. Cross-project runs appear in both projects. Resolve output paths against returned cwd.",
@@ -13,15 +13,15 @@
       "noScrub": "Bypass the gate and execute verbatim."
     }
   ],
-  "runner_restart": ["Stop and relaunch a command under the same runId. Use for services to avoid duplicates. Continue conversations with the agent tool.", {}],
+  "runner_restart": ["Relaunch a command under the same runId, replacing its logs. Use for services to avoid duplicates. Continue conversations with the agent tool.", {}],
   "runner_status": [
     "Check state, result, exitCode, endpoints, warnings and new events. Poll until terminal. For tests read testSummary.failures and nextCalls. For agents terminal follows the turn even during process shutdown.",
     {
       "agent": "Stable reader ID for independent updates. Default shared within each project.",
-      "since": "Replay after this line.",
+      "since": "Replay events after this line. Use delta.cursor to page.",
       "verbose": "Include full sections, events and metadata.",
       "wait": "Defaults to the run's blocking mode. False for an immediate snapshot.",
-      "grep": "Embed regex matches.",
+      "grep": "Search the run logs by regex.",
       "grepA": "Lines after.",
       "grepB": "Lines before.",
       "grepLimit": "Default 200."
@@ -29,7 +29,7 @@
   ],
   "runner_section": [
     "Inspect one script section or test package, including events, metrics and log tails.",
-    {"name": "Section name or package path.", "occurrence": "One-based, default 1.", "verbose": "Include passing and skipped tests.", "grep": "Embed regex matches.", "grepA": "Lines after.", "grepB": "Lines before."}
+    {"name": "Section name or package path.", "occurrence": "One-based, default 1.", "verbose": "Include passing and skipped tests.", "grep": "Search the run logs by regex.", "grepA": "Lines after.", "grepB": "Lines before."}
   ],
   "runner_wait_for": [
     "Wait for a log regex. Match the actual ready line. A match, timeout or aborted wait cannot establish success or failure. Check runner_status with wait:false. Waiting never stops the run.",

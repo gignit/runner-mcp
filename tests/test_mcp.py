@@ -615,6 +615,92 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.assertEqual(section["tool"], "runner_section")
                 self.call(section["tool"], **section["args"])
 
+    def test_terminal_output_includes_the_actual_last_line(self):
+        cmd = self.script(
+            "import sys\nfor stream in (sys.stdout, sys.stderr): print('line\\n'*50001+'end', file=stream)"
+        )
+        data = self.call("runner_start", cmd=cmd)
+        self.assertEqual(data["stdoutTotalLines"], 50002)
+        for stream in ("stdout", "stderr"):
+            self.assertEqual(data[stream][-1], "50002: end")
+            self.assertEqual(data[stream + "OmittedRange"], dict(fromLine=81, toLine=49922))
+
+    def test_quiet_pytest_keeps_totals_and_failure_location(self):
+        output = """..Fs
+=========================== short test summary info ============================
+FAILED test_a.py::test_bad - assert 1 == 2
+1 failed, 2 passed, 1 skipped in 0.02s"""
+        data = self.call("runner_start", cmd=self.script(f"print({output!r}); raise SystemExit(1)"))
+        summary = data["testSummary"]
+        self.assertEqual(summary["tests"], dict(perTestCountsAvailable=True, passed=2, failed=1, skipped=1))
+        self.assertEqual(summary["failures"][0]["test"], "test_bad")
+        self.assertEqual(summary["nextCalls"][0]["args"]["name"], "test_a.py")
+        data = self.call(
+            "runner_start", cmd=self.script("print('4 deselected in 0.02s'); raise SystemExit(5)")
+        )
+        self.assertEqual(data["testSummary"]["status"], "no_tests")
+        self.assertEqual(data["result"], "failed")
+
+    def test_invalid_launch_does_not_allocate_or_replace_history(self):
+        for args, reason in (({"cwd": "missing"}, "cwd"), ({"cmd": "echo a\x00b"}, "NUL")):
+            data = self.call("runner_start", allow_error=True, **({"cmd": "echo hi"} | args))
+            self.assertIn(reason, data["error"])
+        self.assertEqual(self.call("runner_list"), [])
+        folder = self.root / "app"
+        folder.mkdir()
+        rid = self.call("runner_start", cmd="echo original", cwd="app")["runId"]
+        folder.rmdir()
+        error = self.call("runner_restart", runId=rid, allow_error=True)
+        self.assertIn("cwd", error["error"])
+        self.assertIn("original", str(self.call("runner_status", runId=rid)["stdout"]))
+
+    def test_malformed_stdout_does_not_break_project_listing(self):
+        first = self.call("runner_start", cmd="echo null")
+        bad = [
+            "not-json",
+            "null",
+            "[]",
+            '{"v":[]}',
+            '{"v":"event","ts":"oops"}',
+            '{"v":"section_end","name":["build"]}',
+            '{"v":"metric","n":NaN}',
+        ]
+        lines = [
+            '{"v":"section_start","name":"build"}',
+            *bad,
+            '{"v":"event","msg":"after"}',
+            '{"v":"section_end","name":"build","status":"ok"}',
+        ]
+        cmd = self.script(f"for line in {lines!r}: print('::run:: ' + line)")
+        result = self.call("runner_start", cmd=cmd)
+        rid = result["runId"]
+        self.assertEqual(result["result"], "success")
+        events = self.call("runner_status", runId=rid, since=0)["delta"]["newEvents"]
+        self.assertEqual(
+            [e["kind"] for e in events],
+            ["section_start", *(["malformed"] * len(bad)), "event", "section_end"],
+        )
+        self.assertEqual(events[-2]["msg"], "after")
+        self.assertEqual({r["runId"] for r in self.call("runner_list")}, {rid, first["runId"]})
+        self.call("runner_section", runId=rid, name="build")
+
+    def test_runnerlog_literal_fields(self):
+        cli = [sys.executable, str(ROOT / "lib/runnerlog")]
+        for verb, key, text in (
+            ("section_start", "name", "target=mac"),
+            ("event", "msg", "count=2"),
+            ("fail", "msg", "step=2 failed"),
+        ):
+            result = subprocess.run([*cli, verb, text, "attempt=3"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, int(verb == "fail"), result.stderr)
+            event = json.loads(result.stdout.removeprefix("::run:: "))
+            self.assertEqual((event[key], event["attempt"]), (text, 3))
+        for args in (["section_start"], ["section_end", "build", "typo"]):
+            result = subprocess.run([*cli, *args], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(args[0], result.stderr)
+            self.assertEqual(result.stdout, "")
+
     def test_tool_input_errors_are_correctable(self):
         for args in ({}, {"runId": "example", "since": "1"}, {"runId": "example", "since": 1.5}):
             result = self.rpc("tools/call", name="runner_status", arguments=args)

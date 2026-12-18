@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from .guide import bash_source
 from .storage import find_run_root
 
 # Tools treated as pure output-filters when they appear AFTER a pipe.
@@ -140,23 +141,11 @@ def analyze_command(cmd: str) -> dict[str, Any]:
     return result
 
 
-def _runnerlog_lib_dir() -> Path:
-    """Absolute path to the installed lib/ dir (where runnerlog.sh lives)."""
-    return Path(__file__).resolve().parent.parent / "lib"
-
-
 def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[str, Any]:
-    """Build the positive, instructional rejection payload for a gated cmd.
-
-    We do NOT run anything. The message ENCOURAGES runner use, explains why
-    the pattern is gated, and shows the agent the productive path: write a
-    small instrumented script under <project>/.runner/scripts/ using the
-    runnerlog helpers, then run THAT. Framed so the agent sees this as
-    easier than perfectly escaping a compound one-liner -- not as a scolding.
-    """
+    """Suggest independent steps or a script without modifying the command."""
     run_root = find_run_root(cwd)
     scripts_dir = run_root / "scripts"
-    lib_sh = _runnerlog_lib_dir() / "runnerlog.sh"
+    task = scripts_dir / "task.sh"
     filters = analysis.get("filterPipes") or []
     multi = analysis.get("multiStep")
 
@@ -165,7 +154,7 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
             f"Your command pipes into filter/pager tool(s) "
             f"({', '.join(sorted(set(filters)))}). runner already captures the "
             f"FULL output and gives you runner_grep / runner_section / the auto "
-            f"stdoutTail, so the pipe both hides output from runner's adapters "
+            f"stdout, so the pipe both hides output from runner's adapters "
             f"and isn't needed."
         )
         fix = (
@@ -231,22 +220,22 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
             "raw stdout, and easier than escaping everything by hand."
         ),
         "scriptsDir": str(scripts_dir),
-        "suggestedPath": str(scripts_dir / "task.sh"),
+        "suggestedPath": str(task),
         "template": (
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
-            f'source "{lib_sh}"\n'
-            "\n"
-            'runnerlog_section_start "step1"\n'
-            "# ... first command ...\n"
-            'runnerlog_section_end "step1" ok exit=0\n'
-            "\n"
-            'runnerlog_section_start "step2"\n'
-            "# ... next command ...\n"
-            'runnerlog_section_end "step2" ok exit=0\n'
+            f"{bash_source()}\n\n"
+            "runnerlog_section_start step1\n"
+            "if your_command_here; then\n"
+            "  runnerlog_section_end step1 ok exit=0\n"
+            "else\n"
+            "  rc=$?\n"
+            "  runnerlog_section_end step1 failed exit=$rc\n"
+            '  exit "$rc"\n'
+            "fi\n"
         ),
         "thenRun": "runner_start "
-        + json.dumps({"cmd": f'bash "{scripts_dir / "task.sh"}"', "cwd": str(cwd)}),
+        + json.dumps({"cmd": "bash " + shlex.quote(task.as_posix()), "cwd": str(cwd)}),
         "helpersTool": (
             "Call runner_helpers for ready-to-paste bash/python/CLI "
             "instrumentation snippets and exact paths."

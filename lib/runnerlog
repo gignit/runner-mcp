@@ -2,9 +2,7 @@
 """
 runnerlog - author-facing CLI for emitting ::run:: protocol events.
 
-Thin shim that locates runner_core.py and dispatches the `emit` subcommand.
-Centralizes JSON serialization so bash/python/cli all produce identical wire
-output.
+The shell and CLI helpers use the same event encoder as the Python API.
 
 Usage:
     runnerlog section_start <name>
@@ -13,10 +11,9 @@ Usage:
     runnerlog metric        key=value [key=value ...]
     runnerlog fail          "<message>"
 
-Run `runnerlog --help` to see the wrapped argument doc.
+Quote each message or section name as a single argument. Additional fields use key=value.
 """
 
-import os
 import sys
 from pathlib import Path
 

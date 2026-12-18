@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import deque
+from itertools import islice
 from pathlib import Path
 
 from .parsing import _read_log_line
@@ -20,35 +22,47 @@ def _count_lines(path: Path) -> int:
 
 
 def _read_last_lines(path: Path, n: int) -> list[str]:
-    """Read the last n lines of a text file efficiently."""
-    if not path.exists() or n <= 0:
+    """Read the last n lines without accumulating the whole log."""
+    if n <= 0:
         return []
     try:
-        # Simple approach: read all, take last n. Cheap for typical log sizes.
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-        return [_read_log_line(l) for l in lines[-n:]]
+        with path.open(encoding="utf-8", errors="replace") as f:
+            return [_read_log_line(line) for line in deque(f, maxlen=n)]
     except OSError:
         return []
 
 
-def _read_all_lines(path: Path, hard_cap: int) -> list[str]:
-    """Read up to `hard_cap` lines from a text file. Returns empty list if
-    the file doesn't exist or can't be read. Bounded so a runaway log
-    can't load gigabytes into memory.
-    """
-    if not path.exists() or hard_cap <= 0:
-        return []
+def log_preview(path: Path, stream: str) -> dict:
+    """Keep short logs whole and the true first and last lines of large logs."""
+    full, edge = 400, 80
     try:
-        out: list[str] = []
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for i, line in enumerate(f):
-                if i >= hard_cap:
-                    break
-                out.append(_read_log_line(line))
-        return out
+        with path.open(encoding="utf-8", errors="replace") as f:
+            first = list(islice(f, full))
+            if not first:
+                return {}
+            total = len(first)
+            tail = deque(first[-edge:], maxlen=edge)
+            for line in f:
+                total += 1
+                tail.append(line)
     except OSError:
-        return []
+        return {}
+
+    result = {"stdoutTotalLines": total} if stream == "stdout" else {}
+    if total <= full:
+        result[stream] = _number_lines(first, 1)
+    else:
+        omitted = total - 2 * edge
+        start, end = edge + 1, total - edge
+        result[stream] = (
+            _number_lines(first[:edge], 1)
+            + [f"... <{omitted} lines omitted; lines {start}..{end}> ..."]
+            + _number_lines(list(tail), end + 1)
+        )
+        result[stream + "OmittedLines"] = omitted
+        result[stream + "OmittedRange"] = {"fromLine": start, "toLine": end}
+        result[stream + "Hint"] = f"Search omitted lines with runner_grep and stream={stream}."
+    return result
 
 
 def _number_lines(lines: list[str], start: int) -> list[str]:
@@ -62,23 +76,15 @@ def _number_lines(lines: list[str], start: int) -> list[str]:
         return []
     last_no = start + len(lines) - 1
     width = max(4, len(str(last_no)))
-    return [f"{start + i:>{width}}: {line}" for i, line in enumerate(lines)]
+    return [f"{start + i:>{width}}: {_read_log_line(line)}" for i, line in enumerate(lines)]
 
 
 def _read_line_range(path: Path, start: int, end: int, *, tail: int | None = None) -> list[str]:
     if not path.exists():
         return []
     try:
-        lines: list[str] = []
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for i, line in enumerate(f, start=1):
-                if i < start:
-                    continue
-                if i > end:
-                    break
-                lines.append(_read_log_line(line))
-        if tail is not None and len(lines) > tail:
-            lines = lines[-tail:]
-        return lines
+        with path.open(encoding="utf-8", errors="replace") as f:
+            lines = islice(f, start - 1, end)
+            return [_read_log_line(line) for line in (deque(lines, maxlen=tail) if tail else lines)]
     except OSError:
         return []

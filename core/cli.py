@@ -191,10 +191,10 @@ def command_tree():
     # emit (used by lib/runnerlog CLI shim)
     p = sub.add_parser("emit", help="emit one ::run:: protocol line (used by runnerlog helper)")
     p.add_argument("verb")
-    p.add_argument("fields", nargs="*")
+    p.add_argument("fields", nargs=argparse.REMAINDER)
     p.set_defaults(func=cmd_emit)
 
-    # _supervise (internal, Windows): the detached half of a spawn
+    # _supervise (internal): the detached half of a spawn
     p = sub.add_parser("_supervise", help=argparse.SUPPRESS)
     p.add_argument("--run-dir", required=True)
     p.set_defaults(func=cmd_supervise)

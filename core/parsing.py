@@ -2,25 +2,42 @@ from __future__ import annotations
 
 import itertools
 import json
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# -----------------------------------------------------------------------------
+from lib.runnerlog import WIRE_PREFIX, validate_event
+
 from .adapters.base import OutputAdapter, ParsedEvent, _read_log_line
 from .adapters.gotest import GoTestAdapter
 from .adapters.pytest import PytestAdapter
-from .settings import EVENT_VERBS, SECTION_STATUSES, WIRE_PREFIX
+
+
+def _decode_marker(raw: str, fallback: int) -> tuple[dict[str, Any], int]:
+    """Reject unusable markers before they reach status, section and list readers."""
+    payload = json.loads(raw)
+    validate_event(payload)
+    # Only an adapter can mark a section as synthesized from a test suite.
+    if payload["v"] == "section_start":
+        payload.pop("synth", None)
+    at = int(payload.get("ts") or fallback)
+    if "ts" in payload:
+        time.localtime(at)  # Must also be representable when rendering a section.
+    # Python accepts non-finite numbers and unpaired surrogates on input.
+    # Neither can be forwarded reliably over the UTF-8 JSON transport.
+    json.dumps(payload, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    return payload, at
 
 
 def parse_events(stdout_path: Path, parser_hint: str = "auto") -> list[ParsedEvent]:
     """Stream-parse stdout.log line by line, return all protocol events.
 
     Two parse modes coexist:
-      1. Marker mode (always preferred): lines starting with `::run:: ` are
+      1. Marker mode: lines starting with `::run:: ` are
          parsed as the script's own protocol events. Manual instrumentation
-         always wins.
+         disables automatic detection when found in the sniff window.
       2. Adapter mode: when no markers appear in early output and an
          OutputAdapter recognizes the format (e.g. `go test`), synthetic
          events are generated from raw output. Section attribution and
@@ -52,7 +69,7 @@ def parse_events(stdout_path: Path, parser_hint: str = "auto") -> list[ParsedEve
                 break
 
         # Decide whether to engage an adapter
-        has_markers = any(l.startswith(WIRE_PREFIX) for l in head)
+        has_markers = any(_read_log_line(line).startswith(WIRE_PREFIX) for line in head)
         adapter: OutputAdapter | None = None
         if parser_hint != "none":
             if parser_hint == "auto":
@@ -74,8 +91,8 @@ def parse_events(stdout_path: Path, parser_hint: str = "auto") -> list[ParsedEve
             if line.startswith(WIRE_PREFIX):
                 payload_str = line[len(WIRE_PREFIX) :]
                 try:
-                    payload = json.loads(payload_str)
-                except json.JSONDecodeError:
+                    payload, at = _decode_marker(payload_str, file_mtime)
+                except (ValueError, TypeError, OverflowError, OSError, RecursionError):
                     events.append(
                         ParsedEvent(
                             line_no=line_no,
@@ -87,20 +104,7 @@ def parse_events(stdout_path: Path, parser_hint: str = "auto") -> list[ParsedEve
                     )
                     continue
 
-                verb = payload.get("v")
-                if verb not in EVENT_VERBS:
-                    events.append(
-                        ParsedEvent(
-                            line_no=line_no,
-                            at=file_mtime,
-                            kind="malformed",
-                            section=current_section,
-                            payload=payload,
-                        )
-                    )
-                    continue
-
-                at = int(payload.get("ts") or file_mtime)
+                verb = payload["v"]
                 section = payload.get("section") or current_section
                 if verb == "section_start":
                     section = payload.get("name") or section
@@ -181,7 +185,7 @@ class Section:
         # started_at/ended_at are integer wall-clock seconds. Without this,
         # any section that ran in <1s would report durationSec: 0.
         elapsed = self.metrics.get("elapsedSec") if isinstance(self.metrics, dict) else None
-        if isinstance(elapsed, (int, float)):
+        if isinstance(elapsed, (int, float)) and 0 <= elapsed <= sys.float_info.max:
             return float(elapsed)
         end = self.ended_at if self.ended_at is not None else int(time.time())
         return float(max(0, end - self.started_at))
@@ -218,8 +222,6 @@ def build_sections(events: list[ParsedEvent]) -> list[Section]:
             sec = by_name[name]
             sec.ended_at = ev.at
             status = ev.payload.get("status", "ok")
-            if status not in SECTION_STATUSES:
-                status = "ok"
             sec.status = status
             if "exit" in ev.payload:
                 try:
@@ -251,7 +253,7 @@ def build_sections(events: list[ParsedEvent]) -> list[Section]:
                 # Preserve adapter-tagged test status / failure-detail kind so
                 # downstream consumers (cmd_section) can filter passing tests.
                 test_name = ev.payload.get("test")
-                if test_name:
+                if isinstance(test_name, str) and test_name:
                     entry["test"] = test_name
                 test_status = ev.payload.get("status")
                 if test_status:

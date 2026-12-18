@@ -24,7 +24,7 @@ _runnerlog_cli() {
         echo "runnerlog"
         return
     fi
-    # Source-tree fallback (when running from ~/src/utils/runner)
+    # Source-tree fallback
     cli="${BASH_SOURCE[0]%/*}/runnerlog"
     if [ -x "$cli" ]; then
         echo "$cli"

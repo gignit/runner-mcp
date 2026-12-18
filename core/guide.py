@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import shlex
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
-from .settings import EVENT_VERBS, IS_WINDOWS, WIRE_PREFIX
+from lib import runnerlog
+
+from .settings import IS_WINDOWS
 
 
 def cmd_guide(args: argparse.Namespace) -> int:
@@ -36,6 +39,11 @@ def cmd_guide(args: argparse.Namespace) -> int:
     return 0
 
 
+def bash_source() -> str:
+    path = Path(__file__).resolve().parents[1] / "lib" / "runnerlog.sh"
+    return "source " + shlex.quote(path.as_posix())
+
+
 def cmd_helpers(args: argparse.Namespace) -> int:
     """Return JSON describing where the runnerlog library lives + snippets.
 
@@ -44,11 +52,12 @@ def cmd_helpers(args: argparse.Namespace) -> int:
     """
     install_root = Path(__file__).resolve().parent.parent  # install dest (XDG data dir) OR source tree
     lib = install_root / "lib"
+    source_line = bash_source()
     response = {
         "bash": {
-            "sourceLine": f'source "{lib / "runnerlog.sh"}"',
+            "sourceLine": source_line,
             "absolutePath": str(lib / "runnerlog.sh"),
-            "snippet": _BASH_SNIPPET.replace("@LIB_SH@", str(lib / "runnerlog.sh")),
+            "snippet": _BASH_SNIPPET.replace("@SOURCE@", source_line),
         },
         "python": {
             "sysPath": str(lib),
@@ -67,8 +76,6 @@ def cmd_helpers(args: argparse.Namespace) -> int:
     if IS_WINDOWS:
         # Git Bash sources the same runnerlog.sh; PowerShell and cmd scripts
         # call runnerlog.cmd (on PATH after install.ps1).
-        response["bash"]["sourceLine"] = f'source "{(lib / "runnerlog.sh").as_posix()}"'
-        response["bash"]["snippet"] = _BASH_SNIPPET.replace("@LIB_SH@", (lib / "runnerlog.sh").as_posix())
         response["cli"]["absolutePath"] = str(lib / "runnerlog.cmd")
         response["cli"]["note"] = "On PATH after install.ps1 (runnerlog.cmd in ~/.local/bin)."
         response["powershell"] = {
@@ -90,33 +97,32 @@ if ($rc -ne 0) {
     runnerlog section_end build failed "exit=$rc"
     exit $rc
 }
-runnerlog section_end build ok exit=0
 runnerlog metric files=42
 runnerlog event "build finished"
+runnerlog section_end build ok exit=0
 # Run it: runner_start { cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File .runner/scripts/task.ps1" }
 """
 
 
 _BASH_SNIPPET = """\
 # Source once at the top of your script:
-source "@LIB_SH@"
+@SOURCE@
 
 runnerlog_section_start "compile"
 if go build ./...; then
+  runnerlog_metric files=42 bytes=12345
+  runnerlog_event "build finished"
   runnerlog_section_end compile ok exit=0
 else
   rc=$?
   runnerlog_section_end compile failed exit=$rc
   exit "$rc"
 fi
-
-runnerlog_metric files=42 bytes=12345
-runnerlog_event "doc 1 of 19 complete"
 """
 
 
 _PYTHON_SNIPPET = """\
-import sys, os
+import sys
 sys.path.insert(0, @LIB_DIR@)
 import runnerlog
 
@@ -130,14 +136,14 @@ with runnerlog.section("compile"):
 _CLI_SNIPPET = """\
 runnerlog section_start compile
 if go build ./...; then
+  runnerlog metric files=42
+  runnerlog event "build finished"
   runnerlog section_end compile ok exit=0
 else
   rc=$?
   runnerlog section_end compile failed exit=$rc
   exit "$rc"
 fi
-runnerlog metric files=42
-runnerlog event "doc 1 of 19 complete"
 """
 
 
@@ -145,51 +151,44 @@ def cmd_emit(args: argparse.Namespace) -> int:
     """Emit a single ::run:: protocol line to stdout.
 
     Author-facing: this is what `runnerlog <verb> ...` ultimately invokes.
-    Centralizes the JSON serialization in one place so every helper (bash,
-    python, CLI) produces byte-identical output.
+    The CLI and shell helpers share this encoder. Python emits directly.
     """
     verb = args.verb
-    if verb not in EVENT_VERBS:
-        print(f"runnerlog: unknown verb {verb!r}; valid: {sorted(EVENT_VERBS)}", file=sys.stderr)
-        return 2
+    if verb not in runnerlog.EVENT_VERBS:
+        raise ValueError(f"runnerlog expects one of {sorted(runnerlog.EVENT_VERBS)}")
+    payload: dict[str, Any] = {"v": verb}
 
-    payload: dict[str, Any] = {"v": verb, "ts": int(time.time())}
+    # The first argument is literal, including any "=" inside a message or name.
+    fields = list(args.fields)
+    if verb != "metric":
+        key = "name" if verb in ("section_start", "section_end") else "msg"
+        if not fields or not fields[0].strip():
+            raise ValueError(f"runnerlog {verb} requires a {key}")
+        payload[key] = fields.pop(0)
 
-    # Positional: first non-key=value arg is the section name (for
-    # section_start/section_end), the message (for event/fail), or unused
-    # (for metric).
     positional: list[str] = []
     kvs: dict[str, Any] = {}
-    for raw in args.fields:
+    for raw in fields:
         if "=" in raw and not raw.startswith("="):
             k, v = raw.split("=", 1)
             kvs[k] = _coerce_value(v)
         else:
             positional.append(raw)
 
-    if verb in ("section_start", "section_end"):
-        if positional:
-            payload["name"] = positional[0]
-            positional = positional[1:]
-        if verb == "section_end":
-            # Second positional becomes status
-            if positional:
-                payload["status"] = positional[0]
-                positional = positional[1:]
-    elif verb in ("event", "fail"):
-        # All positional joined as message
-        if positional:
-            payload["msg"] = " ".join(positional)
-            positional = []
+    if verb == "section_end" and positional:
+        payload["status"] = positional.pop(0)
+    elif verb in ("event", "fail") and positional:
+        payload["msg"] = " ".join([payload["msg"], *positional])
+        positional.clear()
 
     # Remaining positional get folded into kvs as bare flags (rare)
     for p in positional:
         kvs[p] = True
 
-    payload.update(kvs)
-
-    sys.stdout.write(WIRE_PREFIX + json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    for key in kvs:
+        if key in payload or key == "ts":
+            raise ValueError(f"runnerlog {verb} cannot override {key}")
+    runnerlog.emit(payload | kvs)
     return 1 if verb == "fail" else 0
 
 
@@ -204,7 +203,8 @@ def _coerce_value(s: str) -> Any:
     except ValueError:
         pass
     try:
-        return float(s)
+        number = float(s)
+        return number if math.isfinite(number) else s
     except ValueError:
         pass
     return s

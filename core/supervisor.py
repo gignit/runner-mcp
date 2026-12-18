@@ -262,10 +262,7 @@ def _finalize_run(
 
 
 def cmd_supervise(args: argparse.Namespace) -> int:
-    """Internal (Windows): the detached half of a spawn. Runs in its own
-    process outside the agent's job, joins a per-run Job Object so a kill
-    takes the whole tree, runs the command through the resolved shell with
-    both streams pumped live into the logs, then finalizes meta.json."""
+    """Run the detached command, capture both streams and finalize metadata."""
     rdir = Path(args.run_dir)
     if not IS_WINDOWS:
         current = _read_json(rdir / FILE_META)

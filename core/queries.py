@@ -152,8 +152,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
       "timeout" -- BLOCKING_WAIT_SEC elapsed; run still alive, pattern
                    not seen. Re-call to keep waiting.
 
-    The wait is fixed (NOT user-tunable) because the MCP transport caps
-    requests at ~60s. The job is NEVER killed by this tool.
+    Reaching the wait limit leaves the job running.
     """
     rdir = _resolve_run_dir(args)
     if rdir is None:

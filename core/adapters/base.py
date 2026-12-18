@@ -48,6 +48,8 @@ class ParsedEvent:
     kind: str  # section_start | section_end | event | metric | fail | malformed
     section: str | None  # implied or explicit
     payload: dict[str, Any] = field(default_factory=dict)
+    # Some formats report full totals but identify only failing tests by name.
+    suite_counts: tuple[int, int, int] | None = None  # passed, failed, skipped
 
 
 class OutputAdapter:

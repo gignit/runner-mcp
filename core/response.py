@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .lifecycle import _TURN_RESULT, _run_is_terminal
-from .logs import _count_lines, _number_lines, _read_all_lines
+from .logs import _count_lines, log_preview
 from .parsing import ParsedEvent, Section, _read_log_line
 from .search import _detect_endpoints
 from .session import _maybe_capture_agent_session
@@ -82,10 +82,8 @@ def _build_status_response(
     # package, what testSummary already carries -- are suppressed unless the
     # caller asks for verbose. A green 93-package run thus collapses from
     # ~11k tokens of duplicated section events to a compact summary.
-    parser_used = next(
-        (str(e.payload["synth"]) for e in events if e.kind == "section_start" and e.payload.get("synth")),
-        None,
-    )
+    source = next((e for e in events if e.kind == "section_start" and e.payload.get("synth")), None)
+    parser_used = source.payload["synth"] if source else None
     recently_changed, delta = _event_delta(
         sections, new_events, cursor_line, new_cursor_line, parser_used, verbose
     )
@@ -163,10 +161,11 @@ def _build_status_response(
     # normalized, failure-proportional testSummary -- the authoritative
     # surface for adapter runs. The raw per-package stream lives on disk for
     # runner_section / runner_grep.
-    if parser_used:
+    if source:
         response["parserUsed"] = parser_used
         response["testSummary"] = _build_test_summary(
             run_id=meta["runId"],
+            suite_counts=source.suite_counts,
             sections=sections,
             parser_used=parser_used,
             failed_names=failed_names,
@@ -200,32 +199,6 @@ def _build_status_response(
         response["meta"] = meta
 
     return response
-
-
-# Stdout sizing thresholds for non-adapter terminal responses.
-#
-# STDOUT_FULL_LINES: include the entire stdout when it fits under this
-#   line count. The whole point: agents put their actual operational
-#   output anywhere in the cmd (start, middle, after a `&& tail logs`
-#   suffix), and a trailing tail-only view often misses the part the
-#   agent cares about. For typical build/test/install runs this fits
-#   comfortably.
-# STDOUT_HEAD_LINES + STDOUT_TAIL_LINES: when output is too large,
-#   surface both the head (the cmd's prelude / setup output) and the
-#   tail (final status / errors). The middle is reachable via
-#   runner_grep, runner_section, or runner_status with `since`.
-# STDOUT_MAX_LINES_HARD_CAP: bound _read_all_lines so a runaway log
-#   can't load gigabytes into memory; lines beyond this aren't read.
-STDOUT_FULL_LINES = 400
-
-
-STDOUT_HEAD_LINES = 80
-
-
-STDOUT_TAIL_LINES = 80
-
-
-STDOUT_MAX_LINES_HARD_CAP = 50000
 
 
 # Patterns that often signal a problem even when exit code is 0. Tight
@@ -297,7 +270,7 @@ def _scan_for_warnings(rdir: Path) -> dict[str, Any] | None:
         "hint": (
             "Output contains ERROR / FAIL / panic / fatal lines even though "
             "exit code may be 0. Use runner_grep with the same patterns or "
-            "inspect stdoutTail / runRoot to confirm the run actually did "
+            "inspect the logs at runRoot to confirm the run actually did "
             "what you wanted."
         ),
     }
@@ -510,125 +483,14 @@ def _attach_turn(response, meta, terminal, turn):
 
 
 def _attach_output(response, meta, rdir, terminal, parser_used, failed_names):
-    # stdout surfacing: for non-adapter terminal runs (plain build/make
-    # commands, scripts without runnerlog markers), give the agent the
-    # actual output -- not just a trailing tail. Agents commonly stuff
-    # multi-step cmds (e.g. `cd && cmd && tail logs`) where the operation's
-    # own output sits in the MIDDLE of the captured stdout, so a tail-only
-    # view often misses the part the agent cares about.
-    #
-    # Sizing strategy (output is always line-numbered as `<lineNo>: <text>`
-    # so the agent can see exactly what it has and where the gaps are):
-    #   - Small output (<= STDOUT_FULL_LINES): include the entire stdout
-    #     as `stdout`, line-numbered. The agent sees everything.
-    #   - Larger output: include `stdoutHead` + a literal `... <N lines
-    #     omitted> ...` marker line + `stdoutTail`, all line-numbered.
-    #     The omission gap is unmistakable. Use runner_grep or
-    #     runner_status `since: <lineNo>` to fetch arbitrary windows.
-    #
-    # Adapter-driven runs (e.g. go-test) already surface structured
-    # decision data via testSummary / failedSections / etc., so the raw
-    # stdout is omitted from the response unless verbose is set.
-    #
-    # Agent-mode runs are also skipped here: the compact agent view above
-    # already supplies `transcript` (text + 1-line tool summaries) which
-    # replaces the multi-hundred-line rendered stdout for context safety.
-    # The full transcript lives on disk for runner_grep / runner_section.
-    is_agent_run = bool(meta.get("agentRuntime"))
-    if terminal and not parser_used and not is_agent_run:
-        all_stdout = _read_all_lines(rdir / FILE_STDOUT, STDOUT_MAX_LINES_HARD_CAP)
-        if all_stdout:
-            total = len(all_stdout)
-            response["stdoutTotalLines"] = total
-            if total <= STDOUT_FULL_LINES:
-                response["stdout"] = _number_lines(all_stdout, 1)
-            else:
-                head_count = STDOUT_HEAD_LINES
-                tail_count = STDOUT_TAIL_LINES
-                head_lines = all_stdout[:head_count]
-                tail_lines = all_stdout[-tail_count:]
-                omitted = total - head_count - tail_count
-                tail_start_lineno = total - tail_count + 1
-                # Single combined `stdout` block with a clear gap marker so
-                # the agent never confuses a head+tail view for a continuous
-                # one. Each line is prefixed with its file lineNo.
-                response["stdout"] = (
-                    _number_lines(head_lines, 1)
-                    + [
-                        f"... <{omitted} lines omitted; lines {head_count + 1}..{tail_start_lineno - 1}> ..."
-                    ]
-                    + _number_lines(tail_lines, tail_start_lineno)
-                )
-                response["stdoutOmittedLines"] = omitted
-                response["stdoutOmittedRange"] = {
-                    "fromLine": head_count + 1,
-                    "toLine": tail_start_lineno - 1,
-                }
-                response["stdoutHint"] = (
-                    f"Output too large for full inclusion ({total} lines). "
-                    f"Lines 1..{head_count} and {tail_start_lineno}..{total} are shown above; "
-                    f"the {omitted}-line middle was elided. Use runner_grep for specific patterns "
-                    "or runner_status with `since: <lineNo>` to see arbitrary windows."
-                )
-
-    # stderr surfacing: same model as stdout. Surface FULL content when small,
-    # otherwise line-numbered head+tail with an explicit gap marker. Applied
-    # on every terminal run (not just failures) because tools commonly write
-    # warnings/diagnostics to stderr even on success.
-    #
-    # Agent-mode skip: stderr.log for sub-agent runs is mostly raw NDJSON
-    # (sometimes ~70KB+) that the caller doesn't want dumped into context.
-    # If the backend wrote any real error text (e.g. "Session not found"),
-    # the compact view above already captured it into the transcript.
-    if terminal and not is_agent_run:
-        all_stderr = _read_all_lines(rdir / FILE_STDERR, STDOUT_MAX_LINES_HARD_CAP)
-        if all_stderr:
-            stot = len(all_stderr)
-            if stot <= STDOUT_FULL_LINES:
-                response["stderr"] = _number_lines(all_stderr, 1)
-            else:
-                hc = STDOUT_HEAD_LINES
-                tc = STDOUT_TAIL_LINES
-                head_lines = all_stderr[:hc]
-                tail_lines = all_stderr[-tc:]
-                omitted = stot - hc - tc
-                tail_start_lineno = stot - tc + 1
-                response["stderr"] = (
-                    _number_lines(head_lines, 1)
-                    + [f"... <{omitted} lines omitted; lines {hc + 1}..{tail_start_lineno - 1}> ..."]
-                    + _number_lines(tail_lines, tail_start_lineno)
-                )
-                response["stderrOmittedLines"] = omitted
-                response["stderrOmittedRange"] = {
-                    "fromLine": hc + 1,
-                    "toLine": tail_start_lineno - 1,
-                }
-                response["stderrHint"] = (
-                    f"stderr too large for full inclusion ({stot} lines). "
-                    f"Lines 1..{hc} and {tail_start_lineno}..{stot} are shown above; "
-                    f"the {omitted}-line middle was elided. Use runner_grep "
-                    f"`stream: stderr` for specific patterns."
-                )
-
-    # Warning scan: even when exitCode == 0, output may contain ERROR/FAIL
-    # lines from sub-processes (a common pattern in shell scripts that
-    # tolerate partial failures). Surface a warning count + sample so the
-    # agent doesn't trust a green result when stdout/stderr are screaming.
-    # Cheap O(n) scan; bounded to terminal runs only.
-    #
-    # Agent-mode skip: a sub-agent's tool outputs (`go test`, grep, etc.)
-    # routinely contain words like FAIL and panic as data. Scanning them
-    # for "warnings" produces noise without signal.
-    #
-    # Adapter-failure skip: when an adapter (go-test) already produced a
-    # structured testSummary.failures[] -- each failing test with its
-    # assertion detail inlined -- the warning scan just re-surfaces those
-    # same "FAIL"/"Error:" lines raw and tab-escaped. That's pure
-    # duplication of what the agent already has cleanly. We still scan
-    # adapter runs that exited GREEN (the "don't trust a green result"
-    # case: error-shaped lines with a 0 exit still warrant a heads-up).
-    adapter_failure = bool(parser_used) and bool(failed_names)
-    if terminal and not is_agent_run and not adapter_failure:
+    # Conversations have their own compact reply. Adapter failures already
+    # include assertion details, but a successful command can still log errors.
+    if not terminal or meta.get("agentRuntime"):
+        return
+    if not parser_used:
+        response.update(log_preview(rdir / FILE_STDOUT, "stdout"))
+    response.update(log_preview(rdir / FILE_STDERR, "stderr"))
+    if not (parser_used and failed_names):
         warnings = _scan_for_warnings(rdir)
         if warnings:
             response["warnings"] = warnings

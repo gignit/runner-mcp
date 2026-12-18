@@ -56,6 +56,8 @@ def arguments(name, values):
             value = int(value)
         if not field or type(value) is not {"integer": int, "string": str, "boolean": bool}[field["type"]]:
             raise ValueError(f"Unknown field or wrong type: {key}")
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError(f"{key} contains a NUL character")
         if key in schema["required"] and value == "":
             raise ValueError(f"{key} is required")
         if "enum" in field and value not in field["enum"]:

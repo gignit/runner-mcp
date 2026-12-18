@@ -26,6 +26,7 @@ from .storage import (
     _is_runner_run_id,
     _read_json,
     _resolve_run_dir,
+    check_cwd,
     find_run_root,
     gen_run_id,
     project_root,
@@ -422,6 +423,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
 
     # Resolve native session ownership before allocating its durable run directory.
     cwd = Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").resolve()
+    check_cwd(cwd)
     if rdir is None:
         run_root = find_run_root(cwd)
         # Fresh conversation OR adoption (same scaffold path)

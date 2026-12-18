@@ -24,6 +24,12 @@ from .settings import (
 )
 
 
+def check_cwd(cwd: Path) -> None:
+    """Catch a missing execution directory before allocating or replacing a run."""
+    if not cwd.is_dir():
+        raise ValueError(f"cwd must be an existing directory: {cwd}")
+
+
 def project_root(cwd: Path | None = None) -> Path:
     """Resolve the storage scope without creating anything during a lookup."""
     start = (cwd or Path.cwd()).resolve()
@@ -284,7 +290,7 @@ def _read_json(path: Path, default: Any = None) -> Any:
     for attempt in range(25):
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
+        except (FileNotFoundError, ValueError, RecursionError):
             return default
         except PermissionError:
             if not IS_WINDOWS or attempt == 24:

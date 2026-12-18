@@ -29,7 +29,7 @@ from .storage import (
     update_run,
 )
 
-_LIST_CACHE_VERSION = 2
+_LIST_CACHE_VERSION = 3
 
 
 def _list_cache_key(d: Path, generation: str) -> dict[str, Any]:
@@ -54,7 +54,9 @@ def _load_list_entry_cache(d: Path, key: dict) -> dict[str, Any] | None:
     if not isinstance(cached, dict) or cached.get("key") != key:
         return None
     entry = cached.get("entry")
-    return entry if isinstance(entry, dict) else None
+    if not isinstance(entry, dict) or entry.get("runId") != d.name:
+        return None
+    return entry if isinstance(entry.get("name"), str) and isinstance(entry.get("startedAt"), int) else None
 
 
 def _save_list_entry_cache(d: Path, key: dict, entry: dict[str, Any]) -> None:
@@ -187,7 +189,12 @@ def cmd_list(args: argparse.Namespace) -> int:
         # the scoreboard surfaces sessionId + turn count without the agent
         # having to runner_status each run individually.
         meta = _maybe_capture_agent_session(d, meta)
-        events = parse_events(d / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
+        # As in status and finalization, a transcript may quote runnerlog examples.
+        events = (
+            []
+            if meta.get("agentRuntime")
+            else parse_events(d / FILE_STDOUT, parser_hint=meta.get("parser", "auto"))
+        )
         sections = build_sections(events)
         synth = synthesize_run_state(meta, sections)
         # Sub-agent runs: the turn's outcome, from the same deriver the

@@ -27,6 +27,7 @@ from .storage import (
     _atomic_write_json,
     _read_json,
     _resolve_run_dir,
+    check_cwd,
     find_run_root,
     gen_run_id,
     publish_run,
@@ -45,13 +46,8 @@ def cmd_start(args: argparse.Namespace) -> int:
     log files; it gets its own session so we can kill -9 the process group
     later if needed.
 
-    With --blocking (default), the parent process polls status every
-    BLOCKING_POLL_SEC after spawning and returns the final status snapshot
-    when the run is terminal or when BLOCKING_WAIT_SEC elapses. The wait
-    is fixed (NOT user-tunable) because the MCP transport caps requests
-    at ~60s and agents can't raise that. The job is NEVER killed -- on
-    elapse the response sets stillRunning=true and the agent follows up
-    with runner_status using the runId.
+    Blocking starts poll until terminal or BLOCKING_WAIT_SEC. At the limit
+    the job continues and stillRunning signals the caller to poll by runId.
     """
     if not args.cmd or not args.cmd.strip():
         print(json.dumps({"error": "cmd required"}), file=sys.stderr)
@@ -67,6 +63,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     # how to re-issue the command correctly (and pointing at runner_helpers
     # for multi-step work). Pass noScrub:true to bypass and run verbatim.
     cwd = Path(args.cwd or ".").resolve()
+    check_cwd(cwd)
     raw_cmd = args.cmd
     if not getattr(args, "no_scrub", False):
         analysis = analyze_command(raw_cmd)
@@ -181,6 +178,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
             return 1
         if meta.get("agentRuntime"):
             raise ValueError("Use the agent tool with runId and ask to continue a conversation")
+        check_cwd(Path(cwd))
         killed = stop_process(meta)
         if not killed and meta.get("state") != "exited" and run_alive(meta):
             raise RuntimeError("Previous run is still finalizing")

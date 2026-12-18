@@ -1,4 +1,6 @@
-# Runner 1.0.2 feature review
+# Runner feature comparison and review history
+
+## 1.0.2 baseline
 
 The baseline is the original working tree at `cbf3e3d` **including** the
 local Copilot changes and the corresponding 0.1.0 install. Comparing only
@@ -221,3 +223,30 @@ for both. Version 1.1.0 changes where new runs are stored.
 - Installers check existing CLI ownership before changing the installation.
   Uninstall preserves unmarked program directories. Release builds use the
   committed tree and specify the target commit. `make package` stays local.
+
+## 1.1.2 review of output and helper behavior
+
+The comparison used the saved 0.1.0 MCP, the installed 1.1.1 MCP and an
+isolated checkout. The original parser and display rules are visible in
+`7c9b1bb` and `cbf3e3d`. The examples below distinguish inherited behavior
+from this release's changes.
+
+- Both earlier versions wrote all 50,002 numbered lines per stream but
+  showed line 50,000 as the last one. The streaming preview now reaches
+  50,002. The display rules remain 400 lines in full or 80 at each end
+  with one omission marker. The TUI and list keep their own views.
+- Both versions treated invalid JSON as a malformed marker but attempted
+  to read `::run:: null` as an object. That broke start and list in the
+  same project. Helpers and readers now share the event contract. Invalid
+  markers stay in the log and appear as malformed events. Agent transcripts
+  bypass marker parsing in list as well as status.
+- The original Go and pytest adapter classes and summary builder matched
+  NXGen before these edits. Eleven real invocations agreed on outcomes,
+  counts and access to failure sections. Both versions lost passes and
+  skips when pytest printed names only for failures. Suite totals now use
+  the final counts independently of per-file details. A fully deselected
+  run reports `no_tests` and keeps pytest's nonzero exit.
+- Existing directories are checked before a new launch or replacement.
+  Invalid paths leave the current run and its logs in place. Job labels
+  remain repeatable. A literal equals sign in a helper's first message or
+  section name is preserved. Additional fields retain key=value syntax.

@@ -86,7 +86,7 @@ stage-host: build
 	@cp "$(BIN_DIR)/runner-cli" "$(BIN_DIR)/runner-cli-$(HOST_PLATFORM)"
 	@$(MAKE) --no-print-directory _stage PLATFORM=$(HOST_PLATFORM)
 
-# Internal: assemble dist/stage-<PLATFORM>/ and tar it into dist/.
+# Use Python tarfile to keep macOS extended attributes out of Linux archives.
 _stage:
 	@test -n "$(PLATFORM)" || { echo "x _stage requires PLATFORM=os-arch"; exit 1; }
 	@set -e; stage="$(DIST_DIR)/stage-$(PLATFORM)/$(TOOL)"; \
@@ -100,7 +100,7 @@ _stage:
 	chmod +x "$$stage/bin/runner-cli" "$$stage/lib/runnerlog" 2>/dev/null || true; \
 	find "$$stage" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true; \
 	mkdir -p "$(DIST_DIR)"; \
-	COPYFILE_DISABLE=1 tar -czf "$(DIST_DIR)/$(TOOL)-$(VERSION)-$(PLATFORM).tar.gz" -C "$(DIST_DIR)/stage-$(PLATFORM)" "$(TOOL)"; \
+	( cd "$(DIST_DIR)/stage-$(PLATFORM)" && python3 -m tarfile -c "$(DIST_DIR)/$(TOOL)-$(VERSION)-$(PLATFORM).tar.gz" "$(TOOL)" ); \
 	rm -rf "$(DIST_DIR)/stage-$(PLATFORM)"; \
 	echo "+ Staged $(DIST_DIR)/$(TOOL)-$(VERSION)-$(PLATFORM).tar.gz"
 

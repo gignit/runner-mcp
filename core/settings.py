@@ -20,10 +20,6 @@ def _agents_module():
 
 BLOCKING_WAIT_SEC = 540
 
-# Wire-format prefix. Must appear at column 0 of stdout. The rest of the line
-# is a JSON object. See docs/GUIDE.md for the full protocol spec.
-WIRE_PREFIX = "::run:: "
-
 RUNNER_DIRNAME = ".runner"
 
 STATE_HOME = (
@@ -92,11 +88,5 @@ TEST_FAILURES_INLINE_CAP = 10
 TEST_FAILURE_DETAIL_CAP = 15
 
 TEST_SLOWEST_PACKAGES = 3
-
-# Recognized section_end status values
-SECTION_STATUSES = {"ok", "failed", "unknown"}
-
-# Recognized event verbs
-EVENT_VERBS = {"section_start", "section_end", "event", "metric", "fail"}
 
 VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()

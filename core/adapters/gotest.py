@@ -18,13 +18,13 @@ _GO_TEST_RUN_RE = re.compile(r"^=== RUN\s+(\S+)")
 _GO_TEST_NAME_RE = re.compile(r"^=== (?:NAME|CONT|PAUSE)\s+(\S+)")
 
 
-_GO_TEST_RESULT_RE = re.compile(r"^\s*--- (PASS|FAIL|SKIP):\s+(\S+)\s+\(([\d.]+)s\)")
+_GO_TEST_RESULT_RE = re.compile(r"^\s*--- (PASS|FAIL|SKIP):\s+(\S+)\s+\((\d{1,12}(?:\.\d+)?)s\)")
 
 
-_GO_TEST_PKG_OK_RE = re.compile(r"^ok\s+(\S+)\s+(?:\(cached\)|([\d.]+)s)")
+_GO_TEST_PKG_OK_RE = re.compile(r"^ok\s+(\S+)\s+(?:\(cached\)|(\d{1,12}(?:\.\d+)?)s)")
 
 
-_GO_TEST_PKG_FAIL_RE = re.compile(r"^FAIL\s+(\S+)\s+(?:\[[^\]]+\]|([\d.]+)s)")
+_GO_TEST_PKG_FAIL_RE = re.compile(r"^FAIL\s+(\S+)\s+(?:\[[^\]]+\]|(\d{1,12}(?:\.\d+)?)s)")
 
 
 _GO_TEST_PKG_NOTEST_RE = re.compile(r"^\?\s+(\S+)\s+\[no test files\]")
