@@ -28,7 +28,7 @@ make check
 make install
 ```
 
-On Windows, use `.\build.ps1 -Install`. Git Bash is optional.
+On Windows, use `.\build.ps1 -Install`. Use Git Bash for agent sessions.
 See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
 The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default

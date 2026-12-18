@@ -238,16 +238,6 @@ def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = Non
       The renderer's stderr -> runner's stderr.log (raw NDJSON +
       whatever opencode wrote to stderr).
     """
-    if os.name == "nt":
-        from .windows import pipeline
-
-        argv = ["opencode", "run", "--format", "json"]
-        if model:
-            argv.extend(["-m", model])
-        if session_id:
-            argv.extend(["-s", session_id])
-        return pipeline(prompt_path, argv, "opencode-ai", _RENDER_SCRIPT)
-
     session_flag = f"-s {_sh_quote(session_id)} " if session_id else ""
     model_flag = f"-m {_sh_quote(model)} " if model else ""
     return (

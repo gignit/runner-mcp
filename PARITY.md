@@ -263,6 +263,5 @@ from this release's changes.
   contains error text. Malformed events do not hide later valid replies.
 - The TUI keeps an active filter when leaving command mode. Confirmation
   dialogs take priority over action keys.
-- Windows commands retain shell selection and fallback. Windows agent turns
-  connect the existing CLI and renderer directly through Python, so Runner
-  can start them without Git Bash. A provider may require its own shell.
+- Windows keeps the 1.1.2 shell selection for commands and agent turns.
+  Agent prompt delivery and renderer pipelines still use Git Bash syntax.

@@ -185,24 +185,14 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
-    flags = [
+    parts = [
+        _sh_quote(command()[0]),
         "exec",
         "--json",
         "--color",
         "never",
         "--dangerously-bypass-approvals-and-sandbox",
     ]
-    if os.name == "nt":
-        from .windows import pipeline
-
-        argv = [*command(), *flags]
-        if model:
-            argv.extend(["--model", model])
-        if session_id:
-            argv.extend(["resume", session_id])
-        return pipeline(prompt_path, [*argv, "-"], "@openai/codex", _RENDER_SCRIPT)
-
-    parts = [_sh_quote(command()[0]), *flags]
     if model:
         parts.extend(["--model", _sh_quote(model)])
     if session_id:

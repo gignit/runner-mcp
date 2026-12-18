@@ -32,7 +32,7 @@ when os.name == "nt":
                                 process ONE console, which would merge
                                 stdout and stderr and inject VT repaints).
   /bin/bash                     Git Bash when installed, else PowerShell or
-                                cmd. Agents launch directly. For commands,
+                                cmd. Agent pipelines use Bash syntax.
                                 RUNNER_SHELL overrides the default
                                 (bash | pwsh | powershell | cmd | a path).
 

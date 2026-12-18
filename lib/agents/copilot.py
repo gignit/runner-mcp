@@ -56,25 +56,17 @@ def command() -> list[str]:
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    flags = "--output-format json --stream off --no-ask-user --allow-all-tools"
-    renderer = Path(__file__).with_name("copilot_render.py")
-    if os.name == "nt":
-        from .windows import pipeline
-
-        argv = [*command(), *flags.split()]
-        if session_id:
-            argv.append("--resume=" + session_id)
-        if model:
-            argv.append("--model=" + model)
-        return pipeline(prompt_path, argv, "@github/copilot", renderer, "--prompt=")
-
-    parts = [_sh_quote(command()[0]), flags]
+    parts = [
+        _sh_quote(command()[0]),
+        "--output-format json --stream off --no-ask-user --allow-all-tools",
+    ]
     if session_id:
         parts.append("--resume=" + _sh_quote(session_id))
     if model:
         parts.append("--model=" + _sh_quote(model))
     # Piped input is extra context in Copilot. Pass the prompt as one argument.
     parts.append(f'--prompt="$(cat {_sh_path(prompt_path)})"')
+    renderer = Path(__file__).with_name("copilot_render.py")
     return " ".join(parts) + f" | {_python_sh()} {_sh_path(renderer)}"
 
 

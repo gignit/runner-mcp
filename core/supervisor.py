@@ -317,12 +317,9 @@ def _supervise_windows(rdir: Path) -> int:
     job_name = f"Local\\runner-mcp-{run_id}-{os.getpid()}"
     job = _win.create_own_job(job_name)
     meta = _read_json(meta_path) or {}
-    if meta.get("agentRuntime"):
-        # Windows agent plugins build a direct Python command line.
-        kind, exe, argv = "direct", sys.executable, spec["cmd"]
-    else:
-        kind, exe = _win.resolve_shell()
-        argv = _win.shell_argv(kind, exe, spec["cmd"])
+    # Agent commands use the same shell as other runs for prompt redirection and renderer pipes.
+    kind, exe = _win.resolve_shell()
+    argv = _win.shell_argv(kind, exe, spec["cmd"])
     meta["supervisorPid"] = os.getpid()
     meta["jobName"] = job_name if job else None
     meta["shell"] = kind

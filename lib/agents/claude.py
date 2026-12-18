@@ -171,22 +171,11 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
     renderer = Path(__file__).with_name("claude_render.py")
-    flags = "-p --verbose --output-format stream-json --dangerously-skip-permissions"
-    if os.name == "nt":
-        from .windows import pipeline
-
-        argv = [*command(), *flags.split()]
-        if session_id:
-            argv.extend(["--resume", session_id])
-        if model:
-            argv.extend(["--model", model])
-        return pipeline(prompt_path, argv, "@anthropic-ai/claude-code", renderer, "wrapped")
-
     parts = [
         _python_sh(),
         _sh_path(renderer),
         *(_sh_path(arg) for arg in command()),
-        flags,
+        "-p --verbose --output-format stream-json --dangerously-skip-permissions",
     ]
     if session_id:
         parts.append("--resume " + _sh_quote(session_id))

@@ -114,7 +114,7 @@ function Test-Deps {
     }
     $bash = Find-GitBash
     if ($bash) { Ok "Git Bash ($bash) -- runs commands" }
-    else { Ok "Git Bash is optional. Commands can use PowerShell or cmd." }
+    else { Warn "Git Bash not found. Install Git for Windows for agent sessions. Other commands can use PowerShell or cmd." }
     if ($missing.Count -gt 0) { Die "missing required dependencies: $($missing -join ', ') -- install them (see fixes above) and re-run the installer." }
 }
 
