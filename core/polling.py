@@ -23,6 +23,7 @@ from .storage import (
     _atomic_write_json,
     _read_json,
     _resolve_run_dir,
+    project_root,
     run_lock,
     update_run,
 )
@@ -233,7 +234,11 @@ def cmd_status(args: argparse.Namespace) -> int:
         if (_read_json(rdir / FILE_META) or {}).get("generation") != meta.get("generation"):
             raise _replaced(rdir)
         tracker = _load_tracker(rdir)
-        agent_state = tracker["agents"].get(
+        readers = tracker["agents"]
+        viewer = project_root()
+        if viewer != rdir.parent:
+            readers = tracker.setdefault("remoteReaders", {}).setdefault(str(viewer), {})
+        agent_state = readers.get(
             agent_id,
             {
                 "lastEventLine": 0,
@@ -261,7 +266,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         stderr_total = _count_lines(rdir / FILE_STDERR)
         new_stderr_count = max(0, stderr_total - agent_state["lastStderrLine"])
         agent_state["lastStderrLine"] = stderr_total
-        tracker["agents"][agent_id] = agent_state
+        readers[agent_id] = agent_state
         _save_tracker(rdir, tracker)
 
     # Build response per the agent-friendly compact shape

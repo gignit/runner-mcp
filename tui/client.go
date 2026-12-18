@@ -62,6 +62,14 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 	if action.NeedsSelection && selected == nil {
 		return nil, "", fmt.Errorf("%s needs a selected run", action.Name)
 	}
+	// Only actions on a specific run follow its execution directory.
+	// Start and bulk purge belong to the project opened in this TUI.
+	if selected != nil && selected.RemoteSession && selected.Cwd != "" {
+		byID := action.Command == "purge" && values["mode"] == "run-id" && values["value"] == selected.RunID
+		if action.NeedsSelection || byID {
+			scopeDir = selected.Cwd
+		}
+	}
 	switch action.Command {
 	case "grep":
 		args := []string{"grep", "--run-id", selected.RunID, "--pattern", values["pattern"], "--stream", valueOr(values, "stream", "both"), "--cwd", scopeDir, "--pretty"}

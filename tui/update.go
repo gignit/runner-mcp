@@ -68,6 +68,9 @@ func readLogTail(path string) (string, error) {
 
 func loadLogsCmd(runID, runRoot string) tea.Cmd {
 	return func() tea.Msg {
+		if runRoot == "" {
+			return logsMsg{runID: runID}
+		}
 		stdoutPath := filepath.Join(runRoot, "stdout.log")
 		stderrPath := filepath.Join(runRoot, "stderr.log")
 

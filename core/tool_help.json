@@ -5,7 +5,7 @@
     "Run a command with full log capture. Returns runId and structured results. Use blocking:false for services, then runner_wait_for. Poll runner_status if stillRunning. Runs survive disconnect. Filter after capture with runner_grep. Local filter pipes and command chains are gated.",
     {
       "cmd": "Shell command, including quoted SSH commands.",
-      "cwd": "Execution directory. Runs stay in the caller's project.",
+      "cwd": "Execution directory. Cross-project runs appear in both projects. Resolve output paths against returned cwd.",
       "name": "Short label, auto-derived by default.",
       "description": "Intent shown in list and status.",
       "blocking": "Default true. False returns immediately.",
@@ -17,7 +17,7 @@
   "runner_status": [
     "Check state, result, exitCode, endpoints, warnings and new events. Poll until terminal. For tests read testSummary.failures and nextCalls. For agents terminal follows the turn even during process shutdown.",
     {
-      "agent": "Stable reader ID for independent updates. Default shared.",
+      "agent": "Stable reader ID for independent updates. Default shared within each project.",
       "since": "Replay after this line.",
       "verbose": "Include full sections, events and metadata.",
       "wait": "Defaults to the run's blocking mode. False for an immediate snapshot.",
@@ -41,14 +41,14 @@
   ],
   "runner_list": ["Find project runs newest first, including health, endpoints, restart count and agent turn state. Check stalled and processLingering before intervening.", {"name": "Regex or substring."}],
   "runner_kill": ["Stop the process group immediately. Check killed. For agents this cancels the turn and preserves a captured session for continuation.", {}],
-  "runner_purge": ["Remove completed history. No filters removes all completed project runs. Filters combine. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
+  "runner_purge": ["Remove completed history. Bulk removes remote references only. Explicit runId deletes the run and reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
   "research_and_code_assistant_agent": [
-    "Delegate work in the same project. Send ask to start, runId alone to poll, runId plus ask to interrupt and redirect or continue. Read finalReply.text when terminal. Use blocking:false for parallel work.",
+    "Delegate work. Send ask to start, runId alone to poll, runId plus ask to interrupt and redirect or continue. Read finalReply.text when terminal. Use blocking:false for parallel work.",
     {
       "ask": "Prompt for this turn.",
       "runId": "Runner ID or native session ID with ask to adopt in its original project. Specify agent if ambiguous.",
       "model": "Only override at operator request. Otherwise retain the conversation model.",
-      "cwd": "Execution directory unless the backend owns one. Logs stay in the caller's project.",
+      "cwd": "Backend project takes precedence. Cross-project runs appear in both projects.",
       "listModels": "List models. Only agent may accompany this flag.",
       "blocking": "Default true. False returns a runId immediately."
     }

@@ -30,6 +30,8 @@ from .storage import (
     _resolve_run_dir,
     find_run_root,
     gen_run_id,
+    publish_run,
+    run_context,
     run_dir,
     run_lock,
 )
@@ -56,14 +58,6 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(json.dumps({"error": "cmd required"}), file=sys.stderr)
         return 2
 
-    # Run storage is ALWAYS scoped to the agent's project root (the git
-    # repo containing the runner CLI's cwd, i.e. the agent's session
-    # cwd). It is NOT derived from args.cwd -- args.cwd is the spawn
-    # working directory for the cmd itself and may point at an
-    # unrelated project. Keeping storage tied to the agent's project
-    # root means an agent's `runner_list` only ever shows runs that
-    # belong to its own session, even when those runs target cmds in
-    # other projects.
     # Gate (do NOT rewrite) commands that pipe into filter/pager tools.
     #
     # Why gate instead of silently rewriting: mutating the agent's command
@@ -73,19 +67,21 @@ def cmd_start(args: argparse.Namespace) -> int:
     # NOTHING and return a positive, instructional message telling the agent
     # how to re-issue the command correctly (and pointing at runner_helpers
     # for multi-step work). Pass noScrub:true to bypass and run verbatim.
+    cwd = Path(args.cwd or ".").resolve()
     raw_cmd = args.cmd
     if not getattr(args, "no_scrub", False):
         analysis = analyze_command(raw_cmd)
         if analysis["shouldGate"]:
             print(
                 json.dumps(
-                    _build_command_gate(raw_cmd, analysis),
+                    _build_command_gate(raw_cmd, analysis, cwd),
                     indent=2 if getattr(args, "pretty", False) else None,
                 )
             )
             return 2
     cmd_to_run = raw_cmd
-    run_root = find_run_root(None)
+    origin = find_run_root()
+    run_root = find_run_root(cwd)
     run_id = gen_run_id()
     rdir = run_dir(run_root, run_id)
     rdir.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -99,7 +95,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     # 20+ go-test runs were issued in a session.
     name_explicit = bool(args.name)
     base_name = args.name or _derive_name(cmd_to_run)
-    name = _next_unique_name(run_root, base_name, always_suffix=not name_explicit)
+    name = _next_unique_name(run_root, base_name, always_suffix=not name_explicit, origin=origin)
     parser_choice = getattr(args, "parser", None) or "auto"
 
     # Pre-write meta so status calls work immediately, even before the
@@ -111,7 +107,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         "name": name,
         "description": description,
         "cmd": cmd_to_run,
-        "cwd": str(Path(args.cwd or ".").absolute()),
+        "cwd": str(cwd),
         "startedAt": started_at,
         "endedAt": None,
         "exitCode": None,
@@ -130,7 +126,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         # flag for every call.
         "blockingMode": bool(getattr(args, "blocking", False)),
     }
-    _atomic_write_json(rdir / FILE_META, meta)
+    with run_lock(rdir):
+        publish_run(rdir, meta, origin)
 
     pid = _spawn_into(rdir, cmd_to_run, meta["cwd"], name, run_id)
     if pid < 0:
@@ -145,6 +142,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         "startedAt": started_at,
         "runRoot": str(rdir),
         "blocking": blocking,
+        **run_context(rdir, meta, origin),
     }
 
     if not blocking:
@@ -228,6 +226,8 @@ def cmd_restart(args: argparse.Namespace) -> int:
             "previousExitCode": meta.get("exitCode"),
             "previousResult": meta.get("result"),
         }
+        if "originRunnerDir" in meta:
+            new_meta["originRunnerDir"] = meta["originRunnerDir"]
         _atomic_write_json(rdir / FILE_META, new_meta)
 
     new_pid = _spawn_into(rdir, cmd, cwd, name, run_id)
@@ -242,6 +242,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
         "restartedAt": started_at,
         "restartCount": restart_count,
         "killedPreviousPid": killed,
+        **run_context(rdir, new_meta),
         "runRoot": str(rdir),
     }
     print(json.dumps(payload))

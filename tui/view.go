@@ -24,9 +24,11 @@ func (m model) View() string {
 }
 
 func (m model) renderHeader() string {
-	active, exited := 0, 0
+	active, exited, unavailable := 0, 0, 0
 	for _, job := range m.jobs {
-		if !isActiveRun(job) {
+		if job.State == "unavailable" {
+			unavailable++
+		} else if !isActiveRun(job) {
 			exited++
 		} else {
 			active++
@@ -42,6 +44,9 @@ func (m model) renderHeader() string {
 		autoStyle = secondaryChipStyle
 	}
 	stats := chipStyle.Render(fmt.Sprintf("%d active", active)) + " " + secondaryChipStyle.Render(fmt.Sprintf("%d exited", exited)) + " " + autoStyle.Render(autoLabel)
+	if unavailable > 0 {
+		stats += fmt.Sprintf(" %d unavailable", unavailable)
+	}
 	leftLine1 := lipgloss.JoinHorizontal(lipgloss.Left, title, "  ", scope, "  ", stats)
 
 	// Panel toggle buttons, right-justified into the empty top-right corner of
@@ -65,10 +70,17 @@ func (m model) renderHeader() string {
 	job := m.selectedJob()
 	detail := "Select a run to inspect logs and collaborate through runner."
 	if job != nil {
-		parts := []string{
-			statusBadge(job.State, job.Result, job.Agent.TurnState),
-			boldStyle.Render(trimMiddle(job.Name, 32)),
-			mutedStyle.Render(fmt.Sprintf("started %s ago", humanDuration(int(time.Now().Unix()-job.StartedAt)))),
+		parts := []string{statusBadge(job.State, job.Result, job.Agent.TurnState)}
+		if job.RemoteSession {
+			location := job.Cwd
+			if location == "" {
+				location = job.RemoteRunnerDir
+			}
+			parts = append(parts, warningStyle.Render("remote "+trimMiddle(location, max(12, m.width-30))))
+		}
+		if job.State != "unavailable" {
+			parts = append(parts, boldStyle.Render(trimMiddle(job.Name, 32)),
+				mutedStyle.Render(fmt.Sprintf("started %s ago", humanDuration(int(time.Now().Unix()-job.StartedAt)))))
 		}
 		if job.Agent.Runtime != "" {
 			parts = append(parts, fmt.Sprintf("%s turn %d", job.Agent.Runtime, job.Agent.Turn))
@@ -441,7 +453,15 @@ func (m model) renderModal() string {
 func (m model) renderJobLine(i int, job runSummary) string {
 	width := max(1, m.jobsVP.Width)
 	nameWidth := clampInt(width-12, 8, 24)
-	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result, job.Agent.TurnState), nameWidth, trimRight(job.Name, nameWidth), humanStartedAt(job.StartedAt))
+	name := job.Name
+	if job.RemoteSession {
+		name = "↗ " + name
+	}
+	started := ""
+	if job.StartedAt > 0 {
+		started = humanStartedAt(job.StartedAt)
+	}
+	line := fmt.Sprintf("%s %-*s %6s", jobStateToken(job.State, job.Result, job.Agent.TurnState), nameWidth, trimRight(name, nameWidth), started)
 	if job.StderrCount > 0 {
 		line += " err"
 	}

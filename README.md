@@ -42,11 +42,22 @@ clients can reconnect. Go remains confined to the Bubble Tea interface,
 which calls the same Python commands. This keeps process and session policy
 in one place while preserving the existing terminal controls.
 
-Commands and delegated agents keep logs in the calling project's `.runner/`.
-If you delegate from A to B, use `runner_list` and the TUI in A to follow
-the work. The agent runs in B. On continuation a known backend session
+The execution project's Git root holds each run under `.runner/<runId>/`.
+Nested directories share that root. When A launches a command or agent in
+B, A stores only `reference.json`. Both projects can follow and control the
+same ID. A's TUI marks it with ↗ and shows the execution directory. B sees a
+local run and none of A's other work. When `remoteSession` is true, resolve
+output paths against `cwd` and find the logs at `runRoot`. Event cursors are
+independent per project and reader label.
+
+A conversation keeps one transcript. On continuation a known backend session
 directory takes precedence, followed by an explicit `cwd`, then the saved
 directory. Restarting a command reuses its original execution directory.
+Bulk purge in A drops eligible references only. Purging the completed run
+by ID or purging its history in B also removes the matching reference.
+Unavailable references remain visible until the project returns or you
+purge the reference by ID without filters.
+
 Outside Git, runs live under `$XDG_STATE_HOME/runner-mcp/runs`.
 The SQLite lookup index lives alongside that directory. The default state
 home is `~/.local/state`. Version 1 requires its own run metadata and
@@ -234,7 +245,7 @@ research_and_code_assistant_agent { ask: "...", agent: "copilot" }
 A new ask redirects the active turn immediately. If the provider has not yet issued a session ID,
 `agent.contextReset` signals a fresh provider conversation under the existing Runner ID.
 
-The sub-agent runs in the **same project** with the same file access, so
+By default the sub-agent works in the same project, so
 it can read, edit, build, and test alongside you.
 
 **Sub-agent framing.** The first turn of every conversation (fresh or
@@ -294,8 +305,8 @@ these backends in workspaces you trust.**
 | `runner_grep` | Regex search over `stdout.log` + `stderr.log` with line numbers and `-A`/`-B` context. |
 | `runner_list` | Scoreboard for the current project. Each entry: `state`, `lastLine`, `lastLineAgeSec`, `restartCount`, `stderrCount`, `endpoints`. Filters: `state`, `name` (regex/substring). |
 | `runner_kill` | SIGKILL the run's process group (on Windows: terminate the run's Job Object, i.e. the whole process tree). |
-| `runner_purge` | Remove run directories with a structured report. No args = all terminal runs in your project root. `result: "success"`/`"failed"` filters by outcome. `olderThan: N` filters by age. `runId` removes one. Active runs are never purged and are reported in `kept.active`. |
-| `research_and_code_assistant_agent` | Delegate to a peer agent and hold a multi-turn conversation. `ask` (new conversation) -> `runId`; pass `runId` + `ask` to continue the same conversation; pass `runId` alone to poll for the reply. `blocking: false` to dispatch in the background. Runs in the same project with the same file access. `agent: "opencode"` (default), `"claude"`, `"codex"`, or `"copilot"` picks the backend. |
+| `runner_purge` | Remove run directories with a structured report. Bulk removes completed local runs and eligible remote references. `result: "success"`/`"failed"` filters by outcome. `olderThan: N` filters by age. `runId` removes one completed run and its reference. Active runs are never purged and are reported in `kept.active`. |
+| `research_and_code_assistant_agent` | Delegate to a peer agent and hold a multi-turn conversation. `ask` (new conversation) -> `runId`; pass `runId` + `ask` to continue the same conversation; pass `runId` alone to poll for the reply. `blocking: false` to dispatch in the background. Use `cwd` to delegate in another project. `agent: "opencode"` (default), `"claude"`, `"codex"`, or `"copilot"` picks the backend. |
 
 ---
 

@@ -29,7 +29,10 @@ from .storage import (
     _resolve_run_dir,
     find_run_root,
     gen_run_id,
-    owned_run,
+    project_root,
+    publish_run,
+    resolve_entry,
+    run_context,
     run_dir,
     run_lock,
 )
@@ -48,10 +51,11 @@ def _find_run_wrapping_session(run_root: Path, runtime_name: str, session_id: st
     """
     if not run_root.exists():
         return None
-    for d in sorted(run_root.iterdir()):
-        if not owned_run(d, d.name):
+    for entry in sorted(run_root.iterdir()):
+        resolved = resolve_entry(entry)
+        if resolved is None:
             continue
-        meta = _read_json(d / FILE_META, default={}) or {}
+        d, meta = resolved
         if meta.get("agentRuntime") != runtime_name:
             continue
         if meta.get("agentSessionId") == session_id:
@@ -281,10 +285,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         )
         return 2
 
-    # Keep delegated work visible in the caller's list and TUI. The
-    # backend can execute in another project without moving the logs.
-    run_root = find_run_root(None)
-    run_root.mkdir(parents=True, exist_ok=True)
+    origin = find_run_root()
 
     # Resolve mode: new / continuation / adoption
     rdir: Path | None = None
@@ -340,13 +341,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
                 return 1
             runtime_name = resolved["runtime"]
             runtime = agents.get(runtime_name)
-            # Cross-project backend session: the process runs in the
-            # session's own project dir so resumed turns retain their
-            # original context. The run dir stays under the ACTIVE
-            # project's run_root so this agent can still see and poll it.
             adopt_cwd = resolved.get("projectDir")
             # Check if runner already wraps it; if so, redirect.
-            existing = _find_run_wrapping_session(run_root, runtime_name, raw_run_id)
+            existing = _find_run_wrapping_session(origin, runtime_name, raw_run_id)
+            destination = project_root(Path(adopt_cwd or args.cwd or "."))
+            if existing is None and destination != origin:
+                existing = _find_run_wrapping_session(destination, runtime_name, raw_run_id)
             if existing is not None:
                 existing_meta = _read_json(existing / FILE_META, default={}) or {}
                 print(
@@ -354,6 +354,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
                         {
                             "error": f"backend session {raw_run_id!r} is already wrapped by "
                             f"runner run {existing_meta.get('runId')}",
+                            **run_context(existing, existing_meta, origin),
                             "existingRunId": existing_meta.get("runId"),
                             "hint": f"use runId {existing_meta.get('runId')!r} to continue this conversation",
                         }
@@ -377,13 +378,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
     )
     turn_count = int(meta.get("agentTurnCount", 0)) + 1
 
-    # The backend must run in its session's own directory on EVERY turn,
-    # not just the adopting one: the MCP layer always sends the caller's
-    # --cwd, which would otherwise pull a continued turn out of the
-    # session's project (opencode then emits no events at all; claude
-    # cannot resume). Adoption resolved the directory above. A
-    # continuation uses the directory an earlier turn persisted, or asks
-    # the backend (runs recorded before agentProjectDir existed).
+    # A known backend directory outranks a caller-supplied cwd on every
+    # turn. Otherwise OpenCode can lose events and Claude may fail to resume.
     agent_project_dir = adopt_cwd
     if agent_project_dir is None and rdir is not None:
         agent_project_dir = meta.get("agentProjectDir") or _session_project_dir(
@@ -425,13 +421,16 @@ def cmd_agent(args: argparse.Namespace) -> int:
             return 2
     model_for_turn = requested_model or (meta.get("agentModel") if rdir is not None else None)
 
+    # Resolve native session ownership before allocating its durable run directory.
+    cwd = Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").resolve()
     if rdir is None:
+        run_root = find_run_root(cwd)
         # Fresh conversation OR adoption (same scaffold path)
         run_id = gen_run_id()
         rdir = run_dir(run_root, run_id)
         rdir.mkdir(mode=0o700, parents=True, exist_ok=False)
         base_name = f"{runtime_name}-adopted" if adopting_session_id else f"{runtime_name}-agent"
-        name = _next_unique_name(run_root, base_name, always_suffix=True)
+        name = _next_unique_name(run_root, base_name, always_suffix=True, origin=origin)
     else:
         # Continuation preserves the append-only transcript.
         run_id = meta.get("runId") or args.run_id
@@ -512,11 +511,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "description": meta.get("description") or f"{runtime_name} sub-agent conversation",
             "cmd": cmd_to_run,
             "generation": uuid.uuid4().hex,
-            # The session's own project dir outranks everything, including an
-            # explicit --cwd: the backend must run there on every turn.
-            "cwd": str(
-                Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").absolute()
-            ),
+            "cwd": str(cwd),
             "startedAt": started_at,
             "endedAt": None,
             "exitCode": None,
@@ -542,7 +537,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
             new_meta["agentContextReset"] = (
                 "Prior turn returned no session ID. Started fresh without provider memory."
             )
-        _atomic_write_json(rdir / FILE_META, new_meta)
+        if meta:
+            if "originRunnerDir" in meta:
+                new_meta["originRunnerDir"] = meta["originRunnerDir"]
+            _atomic_write_json(rdir / FILE_META, new_meta)
+        else:
+            publish_run(rdir, new_meta, origin)
 
     pid = _spawn_into(rdir, cmd_to_run, new_meta["cwd"], name, run_id)
     if pid < 0:
@@ -555,6 +555,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         "name": name,
         "startedAt": started_at,
         "runRoot": str(rdir),
+        **run_context(rdir, new_meta, origin),
         "blocking": bool(getattr(args, "blocking", True)),
         "agent": {
             "runtime": runtime_name,

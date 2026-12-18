@@ -13,7 +13,13 @@ from typing import Any
 from .parsing import Section
 from .session import _maybe_capture_agent_session
 from .settings import FILE_META, IS_WINDOWS, _agents_module, _win
-from .storage import _atomic_write_json, _read_json, _resolve_run_dir, run_lock
+from .storage import (
+    _atomic_write_json,
+    _read_json,
+    _resolve_run_dir,
+    run_context,
+    run_lock,
+)
 
 
 def process_stamp(pid: int) -> str | int | None:
@@ -252,12 +258,15 @@ def cmd_kill(args: argparse.Namespace) -> int:
     meta = _maybe_capture_agent_session(rdir, meta)
     pid = meta.get("pid")
     if not killed:
-        response = dict(runId=args.run_id, killed=False, reason="process not alive")
+        response = dict(
+            **run_context(rdir, meta), runId=args.run_id, killed=False, reason="process not alive"
+        )
         _attach_resume_hint(response, meta)
         print(json.dumps(response))
         return 0
     response = {
         "runId": args.run_id,
+        **run_context(rdir, meta),
         "killed": True,
         "killedAt": meta["killedAt"],
         "pid": pid,

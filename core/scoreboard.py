@@ -23,7 +23,9 @@ from .storage import (
     _atomic_write_json,
     _read_json,
     find_run_root,
-    owned_run,
+    reference_target,
+    resolve_entry,
+    run_context,
     update_run,
 )
 
@@ -133,32 +135,27 @@ def cmd_list(args: argparse.Namespace) -> int:
       endpoints                  (detected URLs / ports)
       failedSections             (for runs that used sections)
 
-    Discovery is **scoped to the agent's project root** (the git repo
-    containing args.cwd, or the runner CLI's cwd if none was passed,
-    falling back to the global storage dir if no git root was found). This is
-    deliberate isolation: an agent in project A should only see its
-    own runs, not runs that another agent in project B started. Two
-    agents working in the same project root will see each other's
-    runs (assumed coordinated by the engineer).
+    Each project shows its runs and only the references it initiated.
     """
-    seen: set[str] = set()
-    run_dirs: list[Path] = []
-
-    # Scope: this agent's project run-root only.
     project_root = find_run_root(Path(args.cwd) if args.cwd else None)
-    if project_root.exists():
-        for d in sorted(project_root.iterdir(), key=lambda p: p.name, reverse=True):
-            if d.name in seen or not owned_run(d, d.name):
-                continue
-            seen.add(d.name)
-            run_dirs.append(d)
-
     runs: list[dict[str, Any]] = []
     now = int(time.time())
-    for d in run_dirs:
-        meta = _read_json(d / FILE_META)
-        if not meta:
+    for local in sorted(project_root.iterdir(), reverse=True):
+        resolved = resolve_entry(local)
+        if resolved is None:
+            target = reference_target(local)
+            if target is not None:
+                runs.append(
+                    dict(
+                        runId=local.name,
+                        name="unavailable",
+                        state="unavailable",
+                        remoteSession=True,
+                        remoteRunnerDir=str(target.parent),
+                    )
+                )
             continue
+        d, meta = resolved
         # Self-heal first: if meta says 'running' but the PID is gone, persist
         # state=exited to meta.json NOW (parity with cmd_status). This must
         # happen BEFORE the cache read -- rewriting meta.json bumps its mtime
@@ -184,7 +181,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                     entry["lastLineAgeSec"] = max(0, now - int((d / FILE_STDOUT).stat().st_mtime))
                 except OSError:
                     pass
-            runs.append(entry)
+            runs.append(entry | run_context(d, meta, project_root))
             continue
         # Capture/refresh agent summary for any agent-conversation runs so
         # the scoreboard surfaces sessionId + turn count without the agent
@@ -285,7 +282,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                 entry.setdefault("agent", {})["stalled"] = True
                 entry["agent"]["idleSec"] = idle
 
-        runs.append(entry)
+        runs.append(entry | run_context(d, meta, project_root))
         # Only terminal runs are safe to cache: nothing appends to their
         # logs anymore, so the entry can be reused until the files change.
         if synth["state"] == "exited":

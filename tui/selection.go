@@ -187,5 +187,5 @@ func (m model) selectedJobName() string {
 }
 
 func isActiveRun(job runSummary) bool {
-	return job.State != "exited"
+	return job.State != "exited" && job.State != "unavailable"
 }

@@ -91,7 +91,7 @@ class CmdAgentFramingTest(unittest.TestCase):
             mock.patch.object(conversations, "_agents_module", return_value=Registry()),
             mock.patch.object(conversations, "_spawn_into", return_value=12345),
             mock.patch.object(conversations, "_block_until_terminal", return_value=0),
-            mock.patch("core.storage.find_run_root", return_value=self.project / ".runner"),
+            mock.patch("core.storage.project_root", return_value=self.project / ".runner"),
             mock.patch.object(conversations, "find_run_root", return_value=self.project / ".runner"),
         ]
         for p in patches:

@@ -23,32 +23,23 @@ from .settings import (
 )
 
 
-def find_run_root(cwd: Path | None = None) -> Path:
-    """Find the runner storage root for the given working directory.
-
-    Walks up from cwd looking for .git; uses <git_root>/.runner if found.
-    Falls back to the global storage dir (RUNNER_GLOBAL, the XDG state dir)
-    otherwise.
-
-    When a git root is found, also ensures `.runner` is in
-    `<git_root>/.git/info/exclude` so the run-storage directory does not
-    show up in `git status` for the host project. We use info/exclude
-    (local-only) instead of writing to .gitignore (tracked) so the host
-    project's git history isn't polluted by the runner.
-    """
-    start = cwd if cwd is not None else Path.cwd()
-    cur = start.resolve()
-    while cur != cur.parent:
-        if (cur / ".git").exists():
-            root = cur / RUNNER_DIRNAME
-            if root.is_symlink():
-                raise ValueError("Refusing symlinked run root")
-            root.mkdir(parents=True, exist_ok=True)
-            _ensure_in_git_exclude(cur, RUNNER_DIRNAME)
-            return root
-        cur = cur.parent
-    RUNNER_GLOBAL.mkdir(parents=True, exist_ok=True)
+def project_root(cwd: Path | None = None) -> Path:
+    """Resolve the storage scope without creating anything during a lookup."""
+    start = (cwd or Path.cwd()).resolve()
+    for parent in (start, *start.parents):
+        if (parent / ".git").exists():
+            return parent / RUNNER_DIRNAME
     return RUNNER_GLOBAL
+
+
+def find_run_root(cwd: Path | None = None) -> Path:
+    root = project_root(cwd)
+    if root.is_symlink():
+        raise ValueError("Refusing symlinked run root")
+    root.mkdir(parents=True, exist_ok=True)
+    if root != RUNNER_GLOBAL:
+        _ensure_in_git_exclude(root.parent, RUNNER_DIRNAME)
+    return root
 
 
 def _ensure_in_git_exclude(git_root: Path, entry: str) -> None:
@@ -136,23 +127,104 @@ def update_run(rdir: Path, expected: dict, **changes) -> dict:
         return latest
 
 
-def owned_run(path: Path, run_id: str) -> bool:
+def owned_metadata(path: Path, run_id: str) -> dict | None:
     if not _is_runner_run_id(run_id) or path.name != run_id or not path.is_absolute():
-        return False
+        return None
     if path.is_symlink() or path.parent.is_symlink() or not path.is_dir():
-        return False
+        return None
     if path.parent != RUNNER_GLOBAL and path.parent.name != RUNNER_DIRNAME:
-        return False
+        return None
     file = path / FILE_META
     if file.is_symlink() or not file.is_file():
-        return False
+        return None
     meta = _read_json(file)
-    return (
+    if (
         isinstance(meta, dict)
         and meta.get("runId") == run_id
         and meta.get("runRoot") == str(path)
         and bool(meta.get("generation"))
+    ):
+        return meta
+    return None
+
+
+REFERENCE = "reference.json"
+
+
+def publish_run(path: Path, meta: dict, origin: Path) -> None:
+    """Publish a new run before launching it. Only its execution project owns data."""
+    if origin == path.parent:
+        _atomic_write_json(path / FILE_META, meta)
+        return
+    entry = origin / path.name
+    meta["originRunnerDir"] = str(origin)
+    entry.mkdir(mode=0o700)
+    try:
+        _atomic_write_json(entry / REFERENCE, {"runId": path.name, "remoteRunnerDir": str(path.parent)})
+        _atomic_write_json(path / FILE_META, meta)
+    except OSError:
+        (entry / REFERENCE).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            entry.rmdir()
+        raise
+
+
+def valid_root(root: Path) -> bool:
+    return (
+        root.is_absolute()
+        and (root == RUNNER_GLOBAL or root.name == RUNNER_DIRNAME)
+        and ".." not in root.parts
+        and not root.is_symlink()
+        and root.resolve() == root
     )
+
+
+def reference_target(entry: Path) -> Path | None:
+    """Read a single local pointer. Call resolve_entry before using its target."""
+    file = entry / REFERENCE
+    if not _is_runner_run_id(entry.name) or entry.is_symlink() or not file.is_file() or file.is_symlink():
+        return None
+    if (entry / FILE_META).exists() or not valid_root(entry.parent):
+        return None
+    data = _read_json(file)
+    if not isinstance(data, dict) or data.get("runId") != entry.name:
+        return None
+    value = data.get("remoteRunnerDir")
+    if not isinstance(value, str) or "\0" in value:
+        return None
+    root = Path(value)
+    if root == entry.parent or not root.is_absolute() or ".." in root.parts:
+        return None
+    if root != RUNNER_GLOBAL and root.name != RUNNER_DIRNAME:
+        return None
+    return root / entry.name
+
+
+def resolve_entry(entry: Path) -> tuple[Path, dict] | None:
+    """Return one validated snapshot. Follow only a reciprocal, single-hop reference."""
+    meta = owned_metadata(entry, entry.name)
+    if meta is not None:
+        return entry, meta
+    target = reference_target(entry)
+    if target is not None:
+        try:
+            if valid_root(target.parent):
+                meta = owned_metadata(target, entry.name)
+                if meta and meta.get("originRunnerDir") == str(entry.parent):
+                    return target, meta
+        except (OSError, RuntimeError):
+            # A disconnected project must not break the entire scoreboard.
+            pass
+    return None
+
+
+def run_context(path: Path, meta: dict | None = None, viewer: Path | None = None) -> dict:
+    """Remote is relative to the reader. Never persist it in shared metadata or cache."""
+    if path.parent == (viewer or project_root()):
+        return {}
+    if meta is None:
+        meta = _read_json(path / FILE_META) or {}
+    return {"remoteSession": True, "cwd": meta.get("cwd"), "runRoot": str(path)}
 
 
 def gen_run_id() -> str:
@@ -221,13 +293,30 @@ def _resolve_run_dir(args: argparse.Namespace, quiet: bool = False) -> Path | No
     run_id = args.run_id
     if not _is_runner_run_id(run_id):
         raise ValueError("Expected a runner UUIDv7")
+    primary = project_root()
+    local = primary / run_id
     indexed = _index_lookup(run_id)
-    if indexed and owned_run(indexed, run_id):
+    # A reference must still match the destination, even on an index hit.
+    # For all other callers retain direct by-ID access across projects.
+    if reference_target(local) is not None:
+        resolved = resolve_entry(local)
+        if resolved is None:
+            raise ValueError(f"Run {run_id} is unavailable in its execution project")
+        path, _ = resolved
+        if indexed != path:
+            _index_register(run_id, path)
+        return path
+    if indexed and owned_metadata(indexed, run_id):
         return indexed
-    cwd = Path(args.cwd) if getattr(args, "cwd", None) else None
-    for root in (find_run_root(cwd), RUNNER_GLOBAL):
-        path = root / run_id
-        if owned_run(path, run_id):
+
+    # Recover an index lost between clients. A nested checkout can have a
+    # parent project's run above its own nearest Git root.
+    cwd = Path(getattr(args, "cwd", None) or ".").resolve()
+    roots = (project_root(cwd), primary, RUNNER_GLOBAL, *(p / RUNNER_DIRNAME for p in cwd.parents))
+    for root in dict.fromkeys(roots):
+        resolved = resolve_entry(root / run_id)
+        if resolved is not None:
+            path, _ = resolved
             _index_register(run_id, path)
             return path
     if not quiet:

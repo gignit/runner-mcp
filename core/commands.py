@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 from pathlib import Path
 from typing import Any
 
-from .settings import FILE_META
-from .storage import _read_json, find_run_root
+from .storage import find_run_root, resolve_entry
 
 # Tools treated as pure output-filters when they appear AFTER a pipe.
 _FILTER_TOOLS = {
@@ -145,7 +145,7 @@ def _runnerlog_lib_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "lib"
 
 
-def _build_command_gate(cmd: str, analysis: dict[str, Any]) -> dict[str, Any]:
+def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[str, Any]:
     """Build the positive, instructional rejection payload for a gated cmd.
 
     We do NOT run anything. The message ENCOURAGES runner use, explains why
@@ -154,7 +154,7 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any]) -> dict[str, Any]:
     runnerlog helpers, then run THAT. Framed so the agent sees this as
     easier than perfectly escaping a compound one-liner -- not as a scolding.
     """
-    run_root = find_run_root(None)
+    run_root = find_run_root(cwd)
     scripts_dir = run_root / "scripts"
     lib_sh = _runnerlog_lib_dir() / "runnerlog.sh"
     filters = analysis.get("filterPipes") or []
@@ -219,7 +219,7 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any]) -> dict[str, Any]:
                 "an env var set by an earlier one, fold that into the step's own "
                 "cmd (or use cwd=), or use option B."
             ),
-            "calls": [{"tool": "runner_start", "cmd": s} for s in steps],
+            "calls": [{"tool": "runner_start", "cmd": s, "cwd": str(cwd)} for s in steps],
         }
     payload["optionB_scriptWorkflow"] = {
         "note": (
@@ -246,7 +246,8 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any]) -> dict[str, Any]:
             "# ... next command ...\n"
             'runnerlog_section_end "step2" ok exit=$?\n'
         ),
-        "thenRun": 'runner_start { cmd: "bash .runner/scripts/task.sh" }',
+        "thenRun": "runner_start "
+        + json.dumps({"cmd": f'bash "{scripts_dir / "task.sh"}"', "cwd": str(cwd)}),
         "helpersTool": (
             "Call runner_helpers for ready-to-paste bash/python/CLI "
             "instrumentation snippets and exact paths."
@@ -302,7 +303,9 @@ def _decode_suffix(s: str) -> int | None:
     return None
 
 
-def _next_unique_name(run_root: Path, base_name: str, always_suffix: bool) -> str:
+def _next_unique_name(
+    run_root: Path, base_name: str, always_suffix: bool, origin: Path | None = None
+) -> str:
     """Resolve a unique run name within the given project run root.
 
     `base_name` is the desired name (either explicit from the agent or
@@ -325,11 +328,14 @@ def _next_unique_name(run_root: Path, base_name: str, always_suffix: bool) -> st
     existing: set[str] = set()
     max_index: int = -1
     suffix_re = re.compile(r"^" + re.escape(base_name) + r"-(\S+)$")
-    if run_root.exists():
-        for d in run_root.iterdir():
-            if not d.is_dir():
+    for root in {run_root, origin or run_root}:
+        if not root.exists():
+            continue
+        for entry in root.iterdir():
+            resolved = resolve_entry(entry)
+            if resolved is None:
                 continue
-            meta = _read_json(d / FILE_META)
+            _, meta = resolved
             if not (meta and isinstance(meta.get("name"), str)):
                 continue
             existing_name = meta["name"]

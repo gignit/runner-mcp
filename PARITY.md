@@ -176,3 +176,30 @@ to its immediate caller. Both agents could read the other's result by ID.
 - **Installation.** Diagnostics follow backend command overrides. Only an
   installer-marked program directory is discarded after a successful swap.
   Older unmarked copies and existing backups remain untouched.
+
+## 1.1.0 cross-project runs
+
+The original TypeScript bridge forwarded an optional `--cwd` to Python.
+Command starts used the caller's Git root for storage. Agent starts used
+the requested root. The index could find either by ID, while a project
+list only saw the entries in that root. Version 1.0.5 chose caller storage
+for both. Version 1.1.0 changes where new runs are stored.
+
+- A launch from A into B writes one run in B and a reference in A. The
+  reference and the run record identify each other. Resolving the ID from
+  A works with an empty index and repairs it for other clients. Listing
+  still reads one project. A nested directory uses the nearest Git root.
+- The execution directory remains distinct from the Git root. A known
+  backend session directory wins on continuation as in `61f7a55`. Commands
+  retain their original directory on restart. Each project has its own
+  reader positions in the same tracker.
+- Selected TUI actions use the run's working directory. Starting a new
+  command and bulk purge use the TUI's project. Bulk purge in A removes
+  eligible references in A. Explicit purge by ID removes the completed
+  run in B and its reference in A. Active runs survive either operation.
+- On the installed build, simultaneous Express and go TUIs displayed the
+  same live PID and output. Only Express showed the remote marker. Each
+  showed its own unrelated command. Claude, Codex and Copilot all resumed
+  in go after reconnecting in Express and explicitly supplying Express as
+  the second turn's cwd. Each kept the same backend ID and recalled a
+  first-turn token. OpenCode used the protocol fixture in this round.

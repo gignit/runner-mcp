@@ -285,10 +285,10 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
         self.assertEqual(report["freedBytesTotal"], 0)
 
     def test_only_managed_run_directories_are_eligible(self):
-        self.assertFalse(storage.owned_run(self.path, "scripts"))
-        self.assertTrue(storage.owned_run(self.path, self.rid))
+        self.assertFalse(storage.owned_metadata(self.path, "scripts"))
+        self.assertTrue(storage.owned_metadata(self.path, self.rid))
         storage._atomic_write_json(self.meta, dict(self.before, runId=storage.gen_run_id()))
-        self.assertFalse(storage.owned_run(self.path, self.rid))
+        self.assertFalse(storage.owned_metadata(self.path, self.rid))
         self.args.run_id = "scripts"
         with self.assertRaises(ValueError):
             maintenance.cmd_purge(self.args)

@@ -4,8 +4,8 @@
 
 - Run the original command with `runner_start`. Builds and tests block by default. If `stillRunning`, repeat `runner_status` with the same `runId` until `terminal`.
 - For a service, use `blocking:false`. Match its actual ready line with `runner_wait_for`, then check `runner_status` with `wait:false` for state, result, exit code and endpoints. An early banner can match before a failure. A timeout, cancelled call or disconnect ends the wait and leaves the command running independently.
-- Recover IDs with `runner_list`. Refresh a service with `runner_restart` under the same ID to avoid duplicates. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Without filters it removes all completed runs in scope.
-- Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default`. Pass `since` to replay earlier events.
+- Recover IDs with `runner_list`. Refresh a service with `runner_restart` under the same ID to avoid duplicates. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge drops completed remote references only. An explicit ID removes the completed run and reference.
+- Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Pass `since` to replay earlier events.
 
 ## Output and scripts
 
@@ -13,7 +13,7 @@ Capture the full command before filtering so failures and exit codes survive. Se
 
 For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Reserve `noScrub:true` for deliberate verbatim execution.
 
-The caller's Git root holds `.runner/<runId>/{meta.json,stdout.log,stderr.log}` even when commands or agents run elsewhere. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
+The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. Outside Git, look under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
 ## Test results
 

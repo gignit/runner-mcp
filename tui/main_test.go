@@ -408,3 +408,43 @@ func TestCompletedAgentTurnShowsDoneWhileProcessRuns(t *testing.T) {
 		t.Fatalf("exited badge = %q, want EXITED", got)
 	}
 }
+
+func TestRemoteJobContext(t *testing.T) {
+	m := newModel("/origin", "")
+	m.width = 120
+	m.jobsVP.Width = 32
+	m.jobs = []runSummary{{RunID: "one", Name: "build", State: "running", RemoteSession: true, Cwd: "/other/app"}}
+	m.selectedIdx = 0
+	if !strings.Contains(m.renderJobLine(0, m.jobs[0]), "↗ build") || !strings.Contains(m.renderHeader(), "remote /other/app") {
+		t.Fatalf("missing remote context: %s", m.renderHeader())
+	}
+	m.jobs[0].RemoteSession = false
+	if strings.Contains(m.renderJobLine(0, m.jobs[0]), "↗") || strings.Contains(m.renderHeader(), "remote ") {
+		t.Fatal("local job marked as remote")
+	}
+	m.jobs[0] = runSummary{State: "unavailable", RemoteSession: true, RemoteRunnerDir: "/offline/.runner"}
+	if isActiveRun(m.jobs[0]) || !strings.Contains(m.renderHeader(), "/offline/.runner") {
+		t.Fatal(m.renderHeader())
+	}
+}
+
+func TestRemoteActionDirectory(t *testing.T) {
+	job := &runSummary{RemoteSession: true, Cwd: "/other/nested", RunID: "remote"}
+	for _, a := range buildActions() {
+		check := func(fields map[string]string, want string) {
+			t.Helper()
+			args, _, err := buildActionArgs("/here", a, job, fields)
+			if err != nil || !strings.Contains(strings.Join(args, " "), "--cwd "+want) {
+				t.Fatalf("%s cwd expected %s, got %v (%v)", a.Name, want, args, err)
+			}
+		}
+		if a.NeedsSelection {
+			check(nil, job.Cwd)
+		} else {
+			check(nil, "/here")
+		}
+		if a.Command == "purge" {
+			check(map[string]string{"mode": "run-id", "value": job.RunID}, job.Cwd)
+		}
+	}
+}

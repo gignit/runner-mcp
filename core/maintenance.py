@@ -10,36 +10,68 @@ from pathlib import Path
 from .lifecycle import _agent_turn_state, run_alive
 from .settings import FILE_META, FILE_STDERR, FILE_STDOUT
 from .storage import (
-    _read_json,
+    REFERENCE,
+    _is_runner_run_id,
     _resolve_run_dir,
     find_run_root,
     index,
-    owned_run,
+    reference_target,
+    resolve_entry,
+    run_context,
     run_lock,
+    valid_root,
 )
 
 
+def remove_reference(entry: Path, target: Path) -> int:
+    """Only unlink the matching pointer. Never recursively delete a reference directory."""
+    if reference_target(entry) != target:
+        return 0
+    file = entry / REFERENCE
+    size = file.stat().st_size
+    file.unlink()
+    if not any(entry.iterdir()):
+        entry.rmdir()
+    return size
+
+
 def cmd_purge(args: argparse.Namespace) -> int:
-    """Only remove verified, inactive runs, including for single-ID requests."""
+    """Bulk purge stays local. A specific ID names the authoritative run."""
     root = find_run_root(Path(args.cwd) if args.cwd else None)
-    if args.run_id is not None:
-        target = _resolve_run_dir(args)
-        if target is None:
-            return 1
-        paths = [target]
-        root = target.parent
-    else:
-        paths = sorted(root.iterdir())
     if args.older_than < 0:
         raise ValueError("olderThan must be nonnegative")
+    if args.run_id is None:
+        paths = sorted(root.iterdir())
+    else:
+        if not _is_runner_run_id(args.run_id):
+            raise ValueError("Expected a runner UUIDv7")
+        entry = root / args.run_id
+        if reference_target(entry) is None:
+            entry = _resolve_run_dir(args)
+            if entry is None:
+                return 1
+        paths = [entry]
     active, filtered, removed, errors = [], [], [], []
-    for path in paths:
-        if not owned_run(path, path.name):
+    for entry in paths:
+        if not _is_runner_run_id(entry.name):
             continue
-        with run_lock(path):
-            if not owned_run(path, path.name):
+        with run_lock(entry):
+            resolved = resolve_entry(entry)
+            if resolved is None:
+                target = reference_target(entry)
+                if target is None:
+                    continue
+                item = dict(runId=entry.name, remoteSession=True, remoteRunnerDir=str(target.parent))
+                if not args.run_id or args.result or args.older_than:
+                    filtered.append(dict(item, reason="unavailable"))
+                    continue
+                try:
+                    size = remove_reference(entry, target)
+                    removed.append(dict(item, referenceOnly=True, freedBytes=size))
+                except OSError as error:
+                    errors.append(dict(item, error=str(error)))
                 continue
-            meta = _read_json(path / FILE_META)
+            path, meta = resolved
             # A reboot or crash may leave running metadata. Check the
             # supervisor too. Never infer death for an incomplete launch.
             alive = run_alive(meta)
@@ -50,7 +82,12 @@ def cmd_purge(args: argparse.Namespace) -> int:
                     if (path / f).is_file()
                 )
                 meta.update(state="exited", result="failed", endedAt=last_activity)
-            item = {"runId": path.name, "name": meta.get("name"), "result": meta.get("result")}
+            item = {
+                **run_context(path, meta, root),
+                "runId": path.name,
+                "name": meta.get("name"),
+                "result": meta.get("result"),
+            }
             if meta.get("state") != "exited" or alive:
                 active.append(dict(item, state=meta.get("state"), pid=meta.get("pid")))
                 continue
@@ -69,12 +106,24 @@ def cmd_purge(args: argparse.Namespace) -> int:
                 filtered.append(dict(item, reason="result mismatch"))
                 continue
             try:
+                if path != entry and not args.run_id:
+                    size = remove_reference(entry, path)
+                    removed.append(dict(item, referenceOnly=True, freedBytes=size))
+                    continue
                 size = _dir_size(path)
                 shutil.rmtree(path)
             except OSError as error:
                 errors.append(dict(item, error=str(error)))
                 continue
             removed.append(dict(item, freedBytes=size, durationSec=end - (meta.get("startedAt") or end)))
+            origin = meta.get("originRunnerDir")
+            if isinstance(origin, str) and origin and "\0" not in origin:
+                try:
+                    location = Path(origin)
+                    if valid_root(location):
+                        remove_reference(location / path.name, path)
+                except (OSError, RuntimeError) as error:
+                    errors.append(dict(item, error=f"Run removed, reference cleanup failed: {error}"))
             try:
                 with index() as db:
                     db.execute("DELETE FROM runs WHERE id=?", (path.name,))

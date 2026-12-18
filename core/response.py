@@ -11,6 +11,7 @@ from .parsing import ParsedEvent, Section, _read_log_line
 from .search import _detect_endpoints
 from .session import _maybe_capture_agent_session
 from .settings import BLOCKING_WAIT_SEC, DEFAULT_POLL_SEC, FILE_STDERR, FILE_STDOUT
+from .storage import run_context
 from .summary import _build_test_summary
 
 
@@ -102,6 +103,7 @@ def _build_status_response(
     # exactly the keys the agent should look at.
     response: dict[str, Any] = {
         "runId": meta["runId"],
+        **run_context(rdir, meta),
         "name": meta.get("name", "run"),
         "pid": meta.get("pid"),
         "startedAt": meta.get("startedAt"),
@@ -151,7 +153,7 @@ def _build_status_response(
     poll_after = None if terminal else _suggest_poll_after(state, stalled_for_sec, len(new_events))
     if poll_after is not None:
         response["pollAfterSec"] = poll_after
-    # runRoot is verbose-only -- agents should never need to read raw logs;
+    # Local runRoot is verbose-only -- agents should never need to read raw logs;
     # the structured tools cover everything. Available via verbose for debug.
     if verbose:
         response["runRoot"] = str(rdir)

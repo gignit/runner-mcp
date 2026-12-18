@@ -147,6 +147,109 @@ class StdioTests(unittest.TestCase):
         self.assertEqual(Path(restarted["runRoot"]), other.parent / ".runner" / rid)
         self.assertIn("original", str(self.call("runner_status", runId=rid, wait=True)["stdout"]))
 
+    def test_two_projects_share_one_run_and_read_independently(self):
+        origin = self.root
+        other = origin / "other"
+        nested = other / "app"
+        nested.mkdir(parents=True)
+        (other / ".git").write_text("gitdir: ../worktrees/other")
+        local = self.call("runner_start", cmd=self.script("print('local')"))
+        self.assertNotIn("remoteSession", local)
+        (nested / "build.py").write_text("""print('::run:: {"v":"section_start","name":"build"}')
+print('::run:: {"v":"event","msg":"ready"}')
+print('::run:: {"v":"section_end","name":"build","status":"ok"}')
+""")
+        first = self.call("runner_start", cmd=f'"{sys.executable}" build.py', cwd="other/app")
+        rid = first["runId"]
+        link = origin / ".runner" / rid
+        run = other / ".runner" / rid
+        self.assertEqual([p.name for p in link.iterdir()], ["reference.json"])
+        self.assertFalse((nested / ".runner").exists())
+        self.assertEqual(json.loads((run / "meta.json").read_text())["originRunnerDir"], str(link.parent))
+
+        def check_remote(data):
+            self.assertTrue(data["remoteSession"])
+            self.assertEqual(Path(data["cwd"]), nested)
+            self.assertEqual(Path(data["runRoot"]), run)
+
+        check_remote(first)
+        rows = {r["runId"]: r for r in self.call("runner_list")}
+        self.assertEqual(set(rows), {rid, local["runId"]})
+        check_remote(rows[rid])
+        check_remote(self.call("runner_section", runId=rid, name="build"))
+        check_remote(self.call("runner_wait_for", runId=rid, pattern="ready"))
+        check_remote(self.call("runner_grep", runId=rid, pattern="ready"))
+        status = self.call("runner_status", runId=rid)
+        check_remote(status)
+        self.assertEqual(status["delta"]["newEventCount"], 3)
+        self.assertEqual(self.call("runner_status", runId=rid)["delta"]["newEventCount"], 0)
+        self.close()
+        self.root = nested
+        self.connect()
+        rows = self.call("runner_list")
+        self.assertEqual([r["runId"] for r in rows], [rid])
+        self.assertNotIn("remoteSession", rows[0])
+        status = self.call("runner_status", runId=rid)
+        self.assertNotIn("remoteSession", status)
+        self.assertEqual(status["delta"]["newEventCount"], 3)
+        self.assertEqual(self.call("runner_status", runId=rid)["delta"]["newEventCount"], 0)
+        self.close()
+        self.root = origin
+        self.env["XDG_STATE_HOME"] = str(origin / "new-index")
+        self.connect()
+        self.assertEqual(self.call("runner_status", runId=rid)["delta"]["newEventCount"], 0)
+        # By-ID recovery also repairs the shared index for another client.
+        self.close()
+        with tempfile.TemporaryDirectory() as third:
+            self.root = Path(third).resolve()
+            (self.root / ".git").mkdir()
+            self.connect()
+            self.assertEqual(self.call("runner_list"), [])
+            check_remote(self.call("runner_status", runId=rid))
+            self.close()
+        self.root = origin
+        self.connect()
+        check_remote(self.call("runner_restart", runId=rid))
+        check_remote(self.call("runner_status", runId=rid, wait=True))
+        check_remote(self.call("runner_kill", runId=rid))
+        self.assertTrue(self.call("runner_purge", runId=rid)["purged"])
+        self.assertFalse(link.exists())
+        self.assertFalse(run.exists())
+
+    def test_purge_respects_owner_and_missing_target(self):
+        other = self.root / "workspace"
+        (other / ".git").mkdir(parents=True)
+        (other / "test.py").write_text("print('ready')")
+
+        def create():
+            rid = self.call("runner_start", cmd=f'"{sys.executable}" test.py', cwd=str(other))["runId"]
+            return self.root / ".runner" / rid, other / ".runner" / rid
+
+        link, run = create()
+        self.assertTrue(self.call("runner_purge", result="failed")["kept"]["filtered"])
+        self.assertTrue(self.call("runner_purge")["purged"][0]["referenceOnly"])
+        self.assertTrue(run.is_dir())
+        self.assertFalse(link.exists())
+        link, target = create()
+        self.assertEqual(len(self.call("runner_purge", cwd=str(other))["purged"]), 2)
+        self.assertFalse(link.exists())
+        self.assertFalse(target.exists())
+        link, run = create()
+        moved = other.with_name("offline")
+        other.rename(moved)
+        self.assertEqual(self.call("runner_list")[0]["state"], "unavailable")
+        self.assertTrue(self.call("runner_purge")["kept"]["filtered"])
+        moved.rename(other)
+        self.assertTrue(self.call("runner_list")[0]["remoteSession"])
+        meta = json.loads((run / "meta.json").read_text())
+        del meta["originRunnerDir"]
+        (run / "meta.json").write_text(json.dumps(meta))
+        self.assertEqual(self.call("runner_list")[0]["state"], "unavailable")
+        self.assertIn("unavailable", self.call("runner_status", runId=run.name, allow_error=True)["error"])
+        self.assertTrue(self.call("runner_purge", runId=run.name)["purged"][0]["referenceOnly"])
+        self.assertTrue(run.is_dir())
+        self.assertFalse(link.exists())
+
     def test_detach_restart_kill_and_purge(self):
         data = self.call("runner_start", cmd=self.service(), noScrub=True, blocking=False)
         rid = data["runId"]
@@ -572,9 +675,13 @@ else:
                 cli.chmod(0o755)
                 first = self.call(AGENT, agent=name, ask="fixture first", cwd="workspace", blocking=False)
                 rid = first["runId"]
-                self.assertEqual(Path(first["runRoot"]), self.root / ".runner" / rid)
+                self.assertEqual(Path(first["runRoot"]), workspace / ".runner" / rid)
+                self.assertTrue(first["remoteSession"])
                 self.assertIn(rid, [run["runId"] for run in self.call("runner_list")])
-                self.assertEqual(self.call("runner_list", cwd=str(workspace)), [])
+                local = next(
+                    row for row in self.call("runner_list", cwd=str(workspace)) if row["runId"] == rid
+                )
+                self.assertNotIn("remoteSession", local)
                 reply = self.call(AGENT, runId=rid)
                 self.assertEqual(reply.get("finalReply", {}).get("text"), "fresh", reply)
                 self.assertEqual(reply["agent"]["backendSessionId"], sid)
@@ -588,7 +695,7 @@ else:
                 self.assertEqual(again["agent"]["turn"], 2)
                 self.assertEqual(again["agent"]["backendSessionId"], sid)
                 self.assertEqual(
-                    (self.root / ".runner" / rid / "prompts/1.md").read_text(), "fixture first"
+                    (workspace / ".runner" / rid / "prompts/1.md").read_text(), "fixture first"
                 )
 
     @unittest.skipUnless(os.getenv("RUNNER_LIVE_COPILOT"), "opt in to two authenticated Copilot prompts")

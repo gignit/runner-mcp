@@ -14,6 +14,11 @@ import (
 // Invoke every action through the real Go -> Python boundary, always inside
 // an isolated project. RUNNER_TEST_ROOT also exercises the staged install.
 func TestRunnerClientIntegration(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testRunnerClient(t, false) })
+	t.Run("remote", func(t *testing.T) { testRunnerClient(t, true) })
+}
+
+func testRunnerClient(t *testing.T, remote bool) {
 	if runtime.GOOS == "windows" {
 		t.Setenv("RUNNER_SHELL", "cmd")
 	}
@@ -60,13 +65,30 @@ print('READY http://localhost:8123', flush=True)
 print('warning', file=sys.stderr, flush=True)
 time.sleep(60)
 `
-	if err := os.WriteFile("job.py", []byte(script), 0600); err != nil {
+	executionDir := dir
+	if remote {
+		executionDir = filepath.Join(dir, "other", "app")
+		if err := os.MkdirAll(executionDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, "other", ".git"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(executionDir, "job.py"), []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
 	py := append([]string{}, pythonCommand(core)...)
 	py[0] = `"` + py[0] + `"`
 	command := strings.Join(py, " ") + " job.py"
-	do("start", map[string]string{"cmd": command, "name": "fixture", "description": "TUI integration"})
+	if remote {
+		raw, err := r.execJSON("start", "--cmd", command, "--cwd", executionDir, "--name", "fixture", "--description", "TUI integration", "--no-blocking")
+		if err != nil || json.Unmarshal(raw, &job) != nil || !job.RemoteSession || job.Cwd == "" {
+			t.Fatal(err, string(raw))
+		}
+	} else {
+		do("start", map[string]string{"cmd": command, "name": "fixture", "description": "TUI integration"})
+	}
 	defer func() {
 		if job.RunID != "" {
 			_, _, _, _, _ = r.runAction(dir, actions["kill"], &job, nil)
@@ -82,7 +104,7 @@ time.sleep(60)
 	}
 	oldID := job.RunID
 	job = jobs[0]
-	if job.RunID != oldID || job.State != "running" || job.Description != "TUI integration" || len(job.Endpoints) == 0 || readInputContent(job.RunRoot) != command {
+	if job.RemoteSession != remote || job.RunID != oldID || job.State != "running" || job.Description != "TUI integration" || len(job.Endpoints) == 0 || readInputContent(job.RunRoot) != command {
 		t.Fatalf("bad list: %+v", job)
 	}
 	logs := loadLogsCmd(job.RunID, job.RunRoot)().(logsMsg)
@@ -118,6 +140,9 @@ time.sleep(60)
 		t.Fatal(msg, err)
 	}
 	do("purge", map[string]string{"mode": "run-id", "value": job.RunID})
+	if _, err := os.Stat(job.RunRoot); !os.IsNotExist(err) {
+		t.Fatal("purge left the run directory")
+	}
 	job.RunID = ""
 	if jobs, err := r.list(dir); err != nil || len(jobs) != 0 {
 		t.Fatal(jobs, err)

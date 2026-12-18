@@ -24,7 +24,7 @@ from .settings import (
     SECTION_STDERR_TAIL,
     _agents_module,
 )
-from .storage import _read_json, _resolve_run_dir
+from .storage import _read_json, _resolve_run_dir, run_context
 from .waiting import wait_interval
 
 
@@ -133,6 +133,7 @@ def cmd_section(args: argparse.Namespace) -> int:
             ignore_case=bool(getattr(args, "grep_ignore_case", False)),
         )
 
+    response.update(run_context(rdir))
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0
 
@@ -313,6 +314,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
 
     if (_read_json(rdir / FILE_META) or {}).get("generation") != generation:
         raise _replaced(rdir)
+    response.update(run_context(rdir))
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0
 
@@ -358,6 +360,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
         line_bounds=line_bounds,
         turn_lookup=turn_lookup,
     )
+    result.update(run_context(rdir, meta))
     result["runId"] = args.run_id
     result["runRoot"] = str(rdir)
     if line_bounds is not None:
