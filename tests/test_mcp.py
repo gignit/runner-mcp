@@ -647,6 +647,86 @@ FAILED test_x.py::test_b - assert 2 == 1
             self.assertEqual(data[stream][-1], "50002: end")
             self.assertEqual(data[stream + "OmittedRange"], dict(fromLine=81, toLine=49922))
 
+    def test_mcp_preview_keeps_edges_and_searches_the_full_line(self):
+        cmd = self.script(
+            'import sys\nprint("START" + "a"*1250000 + "NEEDLE" + "b"*1250000 + "END")\n'
+            'print("diagnostic", file=sys.stderr)'
+        )
+        first = self.call("runner_start", cmd=cmd)
+        rid = first["runId"]
+        full = "START" + "a" * 1250000 + "NEEDLE" + "b" * 1250000 + "END"
+        self.assertEqual((Path(first["runRoot"]) / "stdout.log").read_text().rstrip(), full)
+        status = self.call("runner_status", runId=rid, grep="NEEDLE", verbose=True)
+        for reply in (first, status):
+            self.assertTrue(reply["outputTruncated"])
+            self.assertEqual(reply["stderr"], ["   1: diagnostic"])
+            line = reply["stdout"][0]
+            self.assertTrue(line.startswith("   1: START"))
+            self.assertTrue(line.endswith("END"))
+            self.assertIn("[omitted]", line)
+            shown = len(line) + len(reply["stderr"][0])
+            if "grep" in reply:
+                hit = reply["grep"]["matches"][0]
+                self.assertIn("NEEDLE", hit["line"])
+                shown += len(hit["line"])
+            self.assertLessEqual(shown, 64000)
+
+        result = self.call("runner_grep", runId=rid, pattern="NEEDLE")
+        self.assertEqual(result["totalMatches"], 1)
+        self.assertTrue(result["truncated"])
+        wait = self.call("runner_wait_for", runId=rid, pattern="NEEDLE")
+        self.assertTrue(wait["match"]["truncated"])
+        for hit in (result["matches"][0], wait["match"]):
+            self.assertIn("NEEDLE", hit["line"])
+            self.assertLessEqual(len(hit["line"]), 64000)
+            self.assertEqual(hit["lineNo"], 1)
+
+        # The TUI invokes the local CLI directly.
+        cli = subprocess.check_output(
+            [
+                sys.executable,
+                str(ROOT / "core/runner_core.py"),
+                "grep",
+                "--run-id",
+                rid,
+                "--pattern",
+                "NEEDLE",
+            ],
+            cwd=self.root,
+            env=self.env,
+        )
+        self.assertEqual(json.loads(cli)["matches"][0]["line"], full)
+
+    def test_both_streams_share_the_preview_budget(self):
+        cmd = self.script(
+            "import sys\nfor stream in (sys.stdout, sys.stderr):\n"
+            '    for i in range(400): print("first" + "x"*100 + "last", file=stream)'
+        )
+        data = self.call("runner_start", cmd=cmd)
+        self.assertTrue(data["outputTruncated"])
+        self.assertLessEqual(sum(map(len, data["stdout"] + data["stderr"])), 64000)
+        for stream in ("stdout", "stderr"):
+            self.assertEqual(len(data[stream]), 400)
+            self.assertTrue(data[stream][0].startswith("   1: first"))
+            self.assertTrue(data[stream][-1].endswith("last"))
+
+    def test_section_shares_space_with_embedded_grep(self):
+        cmd = self.script(
+            """import sys
+print('::run:: {"v":"section_start","name":"build"}')
+print("x"*90000 + "FOUND")
+print("y"*70000, file=sys.stderr)
+print('::run:: {"v":"section_end","name":"build","status":"ok"}')
+"""
+        )
+        rid = self.call("runner_start", cmd=cmd)["runId"]
+        reply = self.call("runner_section", runId=rid, name="build", grep="FOUND", grepB=1)
+        self.assertTrue(reply["outputTruncated"])
+        hit = reply["grep"]["matches"][0]
+        self.assertTrue(hit["line"].endswith("FOUND"))
+        shown = reply["logTail"] + reply["stderrTail"] + [hit["line"]]
+        self.assertLessEqual(sum(map(len, shown + hit.get("context", {}).get("before", []))), 64000)
+
     def test_quiet_pytest_keeps_totals_and_failure_location(self):
         output = """..Fs
 =========================== short test summary info ============================

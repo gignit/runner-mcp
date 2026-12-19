@@ -14,7 +14,13 @@ from .logs import _read_last_lines, _read_line_range
 from .parsing import _read_log_line, build_sections, parse_events
 from .polling import _replaced
 from .response import _section_to_dict
-from .search import _detect_endpoints, _run_grep
+from .search import (
+    _detect_endpoints,
+    _run_grep,
+    finish_preview,
+    match_excerpt,
+    preview_budget,
+)
 from .settings import (
     BLOCKING_WAIT_SEC,
     FILE_META,
@@ -122,16 +128,7 @@ def cmd_section(args: argparse.Namespace) -> int:
     if verbose:
         response["runRoot"] = str(rdir)
 
-    if getattr(args, "grep", None):
-        response["grep"] = _run_grep(
-            rdir,
-            args.grep,
-            stream=getattr(args, "grep_stream", None) or "both",
-            a=int(getattr(args, "grep_a", 0) or 0),
-            b=int(getattr(args, "grep_b", 0) or 0),
-            limit=int(getattr(args, "grep_limit", 0) or 200),
-            ignore_case=bool(getattr(args, "grep_ignore_case", False)),
-        )
+    finish_preview(response, rdir, args)
 
     response.update(run_context(rdir))
     print(json.dumps(response, indent=2 if args.pretty else None))
@@ -216,8 +213,16 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
                             pieces.pop()
                         for index, piece in enumerate(pieces):
                             line = _read_log_line(piece.decode("utf-8", errors="replace"))
-                            if rx.search(line):
-                                return {"stream": stream_name, "lineNo": number + index + 1, "line": line}
+                            if hit := rx.search(line):
+                                excerpt = match_excerpt(hit, preview_budget(args))
+                                match = {
+                                    "stream": stream_name,
+                                    "lineNo": number + index + 1,
+                                    "line": excerpt,
+                                }
+                                if len(excerpt) < len(line):
+                                    match["truncated"] = True
+                                return match
                         if not complete:
                             break  # rescan this incomplete line on the next pass
                         number += len(pieces)
@@ -358,6 +363,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
         b=int(args.b or 0),
         limit=int(args.limit or 200),
         ignore_case=bool(args.ignore_case),
+        budget=preview_budget(args),
         line_bounds=line_bounds,
         byte_starts=byte_starts,
         turn_lookup=turn_lookup,

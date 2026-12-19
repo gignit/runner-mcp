@@ -11,7 +11,7 @@ from .lifecycle import _run_is_terminal, _settle_agent_turn, synthesize_run_stat
 from .logs import _count_lines
 from .parsing import build_sections, parse_events
 from .response import _attach_still_running, _build_status_response
-from .search import _run_grep
+from .search import finish_preview
 from .settings import (
     BLOCKING_WAIT_SEC,
     FILE_META,
@@ -104,7 +104,7 @@ def snapshot(rdir: Path, wait: bool):
             meta, synth, turn = _settle_agent_turn(rdir, meta, [], synthesize_run_state(meta, []))
 
 
-def _block_until_terminal(rdir: Path, start_payload: dict, pretty: bool) -> int:
+def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
     meta, events, sections, synth, turn = snapshot(rdir, True)
     terminal = _run_is_terminal(synth, turn)
     response = _build_status_response(
@@ -128,7 +128,8 @@ def _block_until_terminal(rdir: Path, start_payload: dict, pretty: bool) -> int:
     # meta.agentRuntime.
     if not terminal:
         _attach_still_running(response, meta)
-    print(json.dumps(response, indent=2 if pretty else None))
+    finish_preview(response, rdir, args)
+    print(json.dumps(response, indent=2 if getattr(args, "pretty", False) else None))
     return 0
 
 
@@ -264,18 +265,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if should_wait and not _run_is_terminal(synth, turn):
         _attach_still_running(response, meta)
 
-    # Optional embedded grep so the agent can ask "what's the status AND
-    # show me lines matching X" in one round-trip.
-    if getattr(args, "grep", None):
-        response["grep"] = _run_grep(
-            rdir,
-            args.grep,
-            stream=getattr(args, "grep_stream", None) or "both",
-            a=int(getattr(args, "grep_a", 0) or 0),
-            b=int(getattr(args, "grep_b", 0) or 0),
-            limit=int(getattr(args, "grep_limit", 0) or 200),
-            ignore_case=bool(getattr(args, "grep_ignore_case", False)),
-        )
+    finish_preview(response, rdir, args)
 
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0

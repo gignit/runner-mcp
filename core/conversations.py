@@ -266,13 +266,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        start_payload = {
-            "runId": raw_run_id,
-            "name": meta_existing.get("name"),
-            "runRoot": str(rdir),
-            "polling": True,
-        }
-        return _block_until_terminal(rdir, start_payload, getattr(args, "pretty", False))
+        return _block_until_terminal(rdir, args)
 
     if not ask_text:
         print(
@@ -583,7 +577,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         print(json.dumps(start_payload, indent=2 if getattr(args, "pretty", False) else None))
         return 0
 
-    return _block_until_terminal(rdir, start_payload, getattr(args, "pretty", False))
+    return _block_until_terminal(rdir, args)
 
 
 def cmd_models(args: argparse.Namespace) -> int:

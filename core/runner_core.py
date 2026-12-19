@@ -13,5 +13,5 @@ if __name__ == "__main__":
 
         argv = json.loads(sys.stdin.buffer.readline())
         watch_disconnect(sys.stdin.fileno())
-        sys.exit(main(argv))
+        sys.exit(main(argv, mcp=True))
     sys.exit(main())

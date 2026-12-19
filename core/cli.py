@@ -282,9 +282,10 @@ def diagnostics(args):
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, mcp=False) -> int:
     parser, _ = command_tree()
     args = parser.parse_args(argv)
+    args.mcp = mcp
     try:
         return args.func(args)
     except (OSError, RuntimeError, ValueError, sqlite3.Error, re.error) as exc:

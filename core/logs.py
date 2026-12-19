@@ -6,6 +6,33 @@ from pathlib import Path
 
 from .parsing import _read_log_line
 
+# Shared by both streams and any embedded search. Never applied to files on disk.
+PREVIEW_CHARS = 64_000
+
+
+def fit_preview(groups: list[list[str]], budget: int) -> bool:
+    """Share space among displayed lines, keeping short lines whole and both ends of long ones."""
+    lengths = [len(line) for group in groups for line in group]
+    if sum(lengths) <= budget:
+        return False
+
+    # Redistribute unused space from shorter lines. The existing 400-line
+    # windows leave room for every line number, even with two busy streams.
+    for i, size in enumerate(sorted(lengths)):
+        width = budget // (len(lengths) - i)
+        if size > width:
+            break
+        budget -= size
+
+    marker = " …[omitted]… "
+    left = (width - len(marker)) // 2
+    right = width - len(marker) - left
+    for group in groups:
+        for i, line in enumerate(group):
+            if len(line) > width:
+                group[i] = line[:left] + marker + line[-right:]
+    return True
+
 
 def _count_lines(path: Path, *, include_partial: bool = True) -> int:
     """Count CR, LF, CRLF and a final unterminated line like the text readers."""

@@ -128,6 +128,32 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(hit["lineNo"], first["lineNo"])
         self.assertEqual(hit["context"], dict(before=["begin"], after=["ERROR two"]))
 
+    def test_preview_boundary_uses_characters_and_leaves_fitting_lines_unchanged(self):
+        lines = ["😀" * 63000, "x" * 1000]
+        self.assertFalse(logs.fit_preview([lines], 64000))
+        self.assertEqual(lines[0], "😀" * 63000)
+        lines[0] += "!"
+        self.assertTrue(logs.fit_preview([lines], 64000))
+        self.assertEqual(len(lines[0]), 63000)
+        self.assertTrue(lines[0].endswith("!"))
+        self.assertEqual(lines[1], "x" * 1000)
+
+    def test_grep_exact_fit_preserves_last_short_match(self):
+        (self.path / "stdout.log").write_text("a" * 63998 + "\nab\n")
+        result = search._run_grep(self.path, "a")
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["matches"][-1]["line"], "ab")
+
+    def test_grep_counts_all_matches_after_context_exhausts_budget(self):
+        log = self.path / "stdout.log"
+        log.write_text("x" * 70000 + "\nhit\n" + "hit-" * 20000 + "\nhit\n")
+        result = search._run_grep(self.path, "hit", b=1)
+        self.assertEqual(result["totalMatches"], 3)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["matches"][0]["line"], "hit")
+        self.assertNotIn("context", result["matches"][0])
+        self.assertLessEqual(sum(len(hit["line"]) for hit in result["matches"]), 64000)
+
     def test_grep_interrupted_line_stays_in_its_own_turn(self):
         log = self.path / "stdout.log"
         prefix = b"previous\nunfinished"

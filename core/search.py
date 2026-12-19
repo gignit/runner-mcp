@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from collections import deque
@@ -7,8 +8,54 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from .logs import PREVIEW_CHARS, fit_preview
 from .parsing import _read_log_line
 from .settings import FILE_STDERR, FILE_STDOUT
+
+
+def preview_budget(args: argparse.Namespace) -> int:
+    # The local TUI uses the CLI directly and has its own display rules.
+    return PREVIEW_CHARS if getattr(args, "mcp", False) else sys.maxsize
+
+
+def match_excerpt(match: re.Match[str], budget: int = PREVIEW_CHARS) -> str:
+    """Show the first match on a long line, with nearby text on either side."""
+    line = match.string
+    if len(line) <= budget:
+        return line
+    width = budget - 2  # space for ellipses
+    start = match.start() - max(0, width - (match.end() - match.start())) // 2
+    start = min(max(0, start), len(line) - width)
+    end = start + width
+    return ("…" if start else "") + line[start:end] + ("…" if end < len(line) else "")
+
+
+def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None:
+    """Share one log text budget across a command or section and optional grep."""
+    groups = [response[key] for key in ("stdout", "stderr", "logTail", "stderrTail") if key in response]
+    budget = preview_budget(args)
+    if getattr(args, "grep", None):
+        # Give either side at least half when both would fill the response.
+        size = sum(len(line) for group in groups for line in group)
+        grep = _run_grep(
+            rdir,
+            args.grep,
+            stream=getattr(args, "grep_stream", None) or "both",
+            a=int(getattr(args, "grep_a", 0) or 0),
+            b=int(getattr(args, "grep_b", 0) or 0),
+            limit=int(getattr(args, "grep_limit", 0) or 200),
+            ignore_case=bool(getattr(args, "grep_ignore_case", False)),
+            budget=max(budget // 2, budget - size),
+        )
+        response["grep"] = grep
+        for hit in grep["matches"]:
+            budget -= len(hit["line"])
+            for lines in hit.get("context", {}).values():
+                budget -= sum(map(len, lines))
+    if fit_preview(groups, budget):
+        response["outputTruncated"] = True
+        response["outputHint"] = "Search omitted text with runner_grep or read the full logs at runRoot."
+        response["runRoot"] = str(rdir)
 
 
 def _run_grep(
@@ -19,6 +66,7 @@ def _run_grep(
     a: int = 0,
     b: int = 0,
     limit: int = 200,
+    budget: int = PREVIEW_CHARS,
     ignore_case: bool = False,
     line_bounds: dict[str, tuple[int, int]] | None = None,
     turn_lookup: list[dict[str, Any]] | None = None,
@@ -57,6 +105,7 @@ def _run_grep(
 
     matches: list[dict[str, Any]] = []
     total_matches = 0
+    clipped = False
 
     def _turn_of(stream_name: str, line_no_1: int) -> int | None:
         """Resolve a 1-indexed line number to its turn, via the cursor list."""
@@ -93,12 +142,20 @@ def _run_grep(
                 i = start if byte_start else 0
                 while window and i < end:
                     line = window.popleft()
-                    if i >= start and rx.search(line):
+                    if i >= start and (match := rx.search(line)):
                         total_matches += 1
-                        if len(matches) < limit:
-                            entry = {"stream": stream_name, "lineNo": i + 1, "line": line}
+                        if len(matches) < limit and (len(line) <= budget or budget > 2):
+                            excerpt = match_excerpt(match, budget)
+                            clipped |= len(excerpt) < len(line)
+                            budget -= len(excerpt)
+                            entry = {"stream": stream_name, "lineNo": i + 1, "line": excerpt}
                             if previous or window:
-                                entry["context"] = {"before": list(previous), "after": list(window)}
+                                size = sum(map(len, previous)) + sum(map(len, window))
+                                if size <= budget:
+                                    entry["context"] = {"before": list(previous), "after": list(window)}
+                                    budget -= size
+                                else:
+                                    clipped = True
                             turn = _turn_of(stream_name, i + 1)
                             if turn is not None:
                                 entry["turn"] = turn
@@ -115,7 +172,7 @@ def _run_grep(
         "pattern": pattern,
         "matches": matches,
         "totalMatches": total_matches,
-        "truncated": total_matches > len(matches),
+        "truncated": clipped or total_matches > len(matches),
     }
 
 

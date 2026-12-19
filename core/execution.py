@@ -134,7 +134,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(json.dumps(start_payload))
         return 0
 
-    return _block_until_terminal(rdir, start_payload, args.pretty if hasattr(args, "pretty") else False)
+    return _block_until_terminal(rdir, args)
 
 
 def _remove_for_restart(path):
