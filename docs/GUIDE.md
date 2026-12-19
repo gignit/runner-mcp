@@ -9,7 +9,7 @@
 
 ## Output and scripts
 
-Capture the full command before filtering so failures and exit codes survive. For gaps in numbered output use `runner_grep`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
+Capture the full command before filtering so failures and exit codes survive. MCP log previews and embedded grep share 64,000 characters. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
 
 For shared state or repeated steps, use a project script or `.runner/scripts/`. Use `runner_helpers` to emit sections, metrics and events. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
 

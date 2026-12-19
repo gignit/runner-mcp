@@ -265,3 +265,13 @@ from this release's changes.
   dialogs take priority over action keys.
 - Windows keeps the 1.1.2 shell selection for commands and agent turns.
   Agent prompt delivery and renderer pipelines still use Git Bash syntax.
+
+## 1.1.4 review
+
+- Both 0.1.0 and 1.1.3 returned a 2,500,000-character line in full from
+  start, status and grep. A separate 300-line test showed why limiting
+  individual lines alone would still allow oversized responses.
+- MCP shares 64,000 characters across displayed log lines and embedded
+  grep context. The 400-line and 80+80 selection rules still apply.
+  Search and wait operations match against the original text. Log files
+  remain complete, and local CLI and TUI behavior is unchanged.

@@ -209,9 +209,22 @@ runner_start { cmd: "npm run build" }
 
 When `stillRunning` is true, poll `runner_status` with the same ID. Check
 `terminal`, `result` and `exitCode`. For a completed plain command, each
-nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines in
-full. Longer streams show the first 80 and last 80 with a gap marker.
-Use `runner_grep` to search the full logs.
+nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines.
+Longer streams show the first 80 and last 80 with a gap marker.
+
+MCP previews share **64,000 characters of log text** per reply across
+both streams and embedded grep. This includes line numbers and also
+applies to section tails. When `outputTruncated` is true, long lines
+show both ends with an omission marker. Short lines keep their space.
+Metadata, structured events, test summaries and agent replies are
+separate from this budget.
+
+`runner_grep` searches complete lines and shows the area around the
+first match on each long line. When `truncated` is true, matches or
+context may be shortened or omitted. `totalMatches` counts all matching
+lines. `runner_wait_for` marks a shortened match with `match.truncated`.
+The full streams remain in `stdout.log` and `stderr.log` under `runRoot`.
+Local CLI and TUI views keep their existing display rules.
 
 For structured events, `runner_status` keeps a cursor per project and
 reader. Supply a stable `agent` label for independent readers. If
