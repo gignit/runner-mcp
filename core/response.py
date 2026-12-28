@@ -174,6 +174,13 @@ def _build_status_response(
         )
 
     _attach_turn(response, meta, terminal, turn, rdir)
+    if exit_code == 255 and "remote" in response:
+        host = response["remote"]
+        with (rdir / FILE_STDERR).open("rb") as stream:
+            stream.seek(max(0, (rdir / FILE_STDERR).stat().st_size - 2048))
+            errors = stream.read(2048).decode("utf-8", "replace").splitlines()
+        detail = next((s for s in reversed(errors) if s.strip() and not s.startswith("{")), "")
+        response["remote"] = dict(host, error=f"SSH exit 255. Check ~/.ssh/config Host {host['alias']}. {detail[:240]}")
 
     # Surface the agent's own description back so they can remember why
     # they started this run. Only emitted when set -- keeps responses

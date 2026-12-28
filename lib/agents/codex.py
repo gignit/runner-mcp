@@ -186,8 +186,13 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
+    cmd = turn_command(session_id, model, _sh_quote, _sh_quote(command()[0]))
+    return render_command(prompt_path, cmd)
+
+
+def turn_command(session_id, model, quote, exe="codex"):
     parts = [
-        _sh_quote(command()[0]),
+        exe,
         "exec",
         "--json",
         "--color",
@@ -195,12 +200,16 @@ def build_cmd(
         "--dangerously-bypass-approvals-and-sandbox",
     ]
     if model:
-        parts.extend(["--model", _sh_quote(model)])
+        parts.extend(["--model", quote(model)])
     if session_id:
-        parts.extend(["resume", _sh_quote(session_id), "-"])
+        parts.extend(["resume", quote(session_id), "-"])
     else:
         parts.append("-")
-    return " ".join(parts) + f" < {_sh_path(prompt_path)}" + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
+    return " ".join(parts)
+
+
+def render_command(prompt_path, cmd):
+    return cmd + f" < {_sh_path(prompt_path)}" + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
 
 
 def _usage_total(usage: Any) -> int | None:

@@ -170,18 +170,22 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    renderer = Path(__file__).with_name("claude_render.py")
-    parts = [
-        _python_sh(),
-        _sh_path(renderer),
-        *(_sh_path(arg) for arg in command()),
-        "-p --verbose --output-format stream-json --dangerously-skip-permissions",
-    ]
+    exe = " ".join(_sh_path(arg) for arg in command())
+    return render_command(prompt_path, turn_command(session_id, model, _sh_quote, exe))
+
+
+def turn_command(session_id, model, quote, exe="claude"):
+    parts = [exe, "-p --verbose --output-format stream-json --dangerously-skip-permissions"]
     if session_id:
-        parts.append("--resume " + _sh_quote(session_id))
+        parts.append("--resume " + quote(session_id))
     if model:
-        parts.append("--model " + _sh_quote(model))
-    return " ".join(parts) + f" < {_sh_path(prompt_path)}"
+        parts.append("--model " + quote(model))
+    return " ".join(parts)
+
+
+def render_command(prompt_path, cmd):
+    renderer = Path(__file__).with_name("claude_render.py")
+    return f"{_python_sh()} {_sh_path(renderer)} {cmd} < {_sh_path(prompt_path)}"
 
 
 def extract(rdir: Path) -> dict[str, Any]:

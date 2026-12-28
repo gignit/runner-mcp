@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .commands import _derive_name
+from .config import command_shell, remote_host
 from .sanity import sanity_filter
 from .lifecycle import run_alive, stop_process
 from .polling import _block_until_terminal
@@ -19,8 +20,6 @@ from .settings import (
     FILE_STDOUT,
     FILE_TRACKER,
     IS_WINDOWS,
-    POSIX_SHELL,
-    _win,
 )
 from .storage import (
     _atomic_write_json,
@@ -52,10 +51,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(json.dumps({"error": "cmd required"}), file=sys.stderr)
         return 2
 
-    cwd = Path(args.cwd or ".").resolve()
+    host = remote_host(args.remote_host, args.cwd, args.cmd) if args.remote_host is not None else None
+    cwd = Path.cwd() if host else Path(args.cwd or ".").resolve()
     check_cwd(cwd)
     cmd_to_run = args.cmd
-    kind, shell = _win.resolve_shell() if IS_WINDOWS else ("bash", POSIX_SHELL)
+    kind, shell = ("ssh", host["shell"]) if host else command_shell()
     if not args.bypass_sanity_filter:
         rejection = sanity_filter(cmd_to_run, shell, cwd)
         if rejection:
@@ -100,8 +100,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         # flag for every call.
         "blockingMode": bool(getattr(args, "blocking", False)),
     }
-    if IS_WINDOWS:
-        # Even a WMI-launched supervisor must use the executable checked above.
+    if host:
+        meta["remote"] = host
+    else:
         meta.update(shell=kind, shellPath=shell)
     if args.bypass_sanity_filter:
         meta["bypassSanityFilter"] = True
@@ -167,13 +168,17 @@ def cmd_restart(args: argparse.Namespace) -> int:
         if meta.get("agentRuntime"):
             raise ValueError("Use the agent tool with runId and ask to continue a conversation")
         check_cwd(Path(cwd))
-        if IS_WINDOWS:
-            kind, shell = _win.resolve_shell()
-            if not meta.get("bypassSanityFilter"):
-                rejection = sanity_filter(cmd, shell, Path(cwd))
-                if rejection:
-                    print(json.dumps(rejection))
-                    return 2
+        previous = meta.get("remote", {})
+        alias = getattr(args, "remote_host", None)
+        if alias is None:
+            alias = previous.get("alias")
+        host = remote_host(alias, previous.get("cwd"), cmd) if alias is not None else None
+        kind, shell = ("ssh", host["shell"]) if host else command_shell()
+        if not meta.get("bypassSanityFilter"):
+            rejection = sanity_filter(cmd, shell, Path(cwd))
+            if rejection:
+                print(json.dumps(rejection))
+                return 2
         killed = stop_process(meta)
         if not killed and meta.get("state") != "exited" and run_alive(meta):
             raise RuntimeError("Previous run is still finalizing")
@@ -210,7 +215,9 @@ def cmd_restart(args: argparse.Namespace) -> int:
             "previousExitCode": meta.get("exitCode"),
             "previousResult": meta.get("result"),
         }
-        if IS_WINDOWS:
+        if host:
+            new_meta["remote"] = host
+        else:
             new_meta.update(shell=kind, shellPath=shell)
         if meta.get("bypassSanityFilter"):
             new_meta["bypassSanityFilter"] = True

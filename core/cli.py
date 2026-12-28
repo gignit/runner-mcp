@@ -32,6 +32,7 @@ def command_tree():
     p = sub.add_parser("start", help="spawn a script detached")
     p.add_argument("--cmd", required=True, help="full shell command to execute")
     p.add_argument("--cwd", help="working directory (default: current)")
+    p.add_argument("--remote-host", help="SSH alias, cwd is on that host")
     p.add_argument("--name", help="display name, preserved as supplied (default derived from command)")
     p.add_argument("--description", help="optional free-text description of what the run is doing or why")
     p.add_argument(
@@ -61,6 +62,7 @@ def command_tree():
     p = sub.add_parser("restart", help="kill + respawn an existing run under the same runId")
     p.add_argument("--run-id", required=True)
     p.add_argument("--cwd", help="working directory used to find run root")
+    p.add_argument("--remote-host", help="SSH alias, inherited when omitted")
     p.set_defaults(func=cmd_restart)
 
     # status
@@ -229,6 +231,7 @@ def command_tree():
         help="continue an existing conversation (UUIDv7), adopt an external backend session (when --ask is also set), or poll for the response on an existing agent run (when --ask is omitted)",
     )
     p.add_argument("--cwd", help="working directory for the sub-agent process")
+    p.add_argument("--remote-host", help="SSH alias for a remote backend CLI")
     p.add_argument(
         "--blocking",
         action="store_true",

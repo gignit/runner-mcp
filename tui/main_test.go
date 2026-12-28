@@ -11,6 +11,19 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+func TestSSHStartDoesNotForwardViewerDirectory(t *testing.T) {
+	values := map[string]string{"cmd": "hostname", "remoteHost": "example"}
+	for _, path := range []string{"", "D:/src/target"} {
+		values["remoteCwd"] = path
+		args, _, err := buildActionArgs("/tmp/viewer", appAction{Command: "start"}, nil, values)
+		text := strings.Join(args, " ")
+		if err != nil || strings.Contains(text, "/tmp/viewer") || !strings.Contains(text, "--remote-host=example") ||
+			strings.Contains(text, "--cwd="+path) != (path != "") {
+			t.Fatalf("ssh start %q: %v", args, err)
+		}
+	}
+}
+
 func TestStartSanityFilterOptOut(t *testing.T) {
 	for _, bypass := range []string{"", "false", "true"} {
 		command := "echo ok | consumer"

@@ -107,7 +107,17 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		}
 		return args, "wait-for finished.", nil
 	case "start":
-		args := []string{"start", "--cmd=" + values["cmd"], "--cwd", scopeDir, "--pretty"}
+		args := []string{"start", "--cmd=" + values["cmd"], "--pretty"}
+		if host := values["remoteHost"]; host != "" {
+			args = append(args, "--remote-host="+host)
+			if path := values["remoteCwd"]; path != "" {
+				args = append(args, "--cwd="+path)
+			}
+		} else if values["remoteCwd"] != "" {
+			return nil, "", fmt.Errorf("SSH directory requires a host")
+		} else {
+			args = append(args, "--cwd", scopeDir)
+		}
 		if values["bypassSanityFilter"] == "true" {
 			args = append(args, "--bypass-sanity-filter")
 		}

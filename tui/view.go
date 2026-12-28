@@ -71,7 +71,10 @@ func (m model) renderHeader() string {
 	detail := "Select a run to inspect logs and collaborate through runner."
 	if job != nil {
 		parts := []string{statusBadge(job.State, job.Result, job.Agent.TurnState)}
-		if job.RemoteSession {
+		if job.Remote.Alias != "" {
+			location := job.Remote.Alias + ":" + job.Remote.Cwd
+			parts = append(parts, warningStyle.Render("ssh "+trimMiddle(location, max(12, m.width-30))))
+		} else if job.RemoteSession {
 			location := job.Cwd
 			if location == "" {
 				location = job.RemoteRunnerDir
@@ -450,7 +453,9 @@ func (m model) renderJobLine(i int, job runSummary) string {
 	width := max(1, m.jobsVP.Width)
 	nameWidth := clampInt(width-12, 8, 24)
 	name := job.Name
-	if job.RemoteSession {
+	if job.Remote.Alias != "" {
+		name = job.Remote.Alias + ":" + name
+	} else if job.RemoteSession {
 		name = "↗ " + name
 	}
 	started := ""

@@ -12,26 +12,32 @@ type runnerClient struct {
 	corePath string
 }
 
+type sshTarget struct {
+	Alias string `json:"alias"`
+	Cwd   string `json:"cwd"`
+}
+
 type runSummary struct {
-	RestartCount    int      `json:"restartCount"`
-	RunID           string   `json:"runId"`
-	Name            string   `json:"name"`
-	State           string   `json:"state"`
-	Result          string   `json:"result"`
-	DurationSec     int      `json:"durationSec"`
-	StartedAt       int64    `json:"startedAt"`
-	ExitCode        int      `json:"exitCode"`
-	PID             int      `json:"pid"`
-	RunRoot         string   `json:"runRoot"`
-	RemoteSession   bool     `json:"remoteSession"`
-	RemoteRunnerDir string   `json:"remoteRunnerDir"`
-	Cwd             string   `json:"cwd"`
-	Description     string   `json:"description"`
-	LastLine        string   `json:"lastLine"`
-	LastLineAgeSec  int      `json:"lastLineAgeSec"`
-	StderrCount     int      `json:"stderrCount"`
-	Endpoints       []string `json:"endpoints"`
-	Agent           runAgent `json:"agent"`
+	Remote          sshTarget `json:"remote"`
+	RestartCount    int       `json:"restartCount"`
+	RunID           string    `json:"runId"`
+	Name            string    `json:"name"`
+	State           string    `json:"state"`
+	Result          string    `json:"result"`
+	DurationSec     int       `json:"durationSec"`
+	StartedAt       int64     `json:"startedAt"`
+	ExitCode        int       `json:"exitCode"`
+	PID             int       `json:"pid"`
+	RunRoot         string    `json:"runRoot"`
+	RemoteSession   bool      `json:"remoteSession"`
+	RemoteRunnerDir string    `json:"remoteRunnerDir"`
+	Cwd             string    `json:"cwd"`
+	Description     string    `json:"description"`
+	LastLine        string    `json:"lastLine"`
+	LastLineAgeSec  int       `json:"lastLineAgeSec"`
+	StderrCount     int       `json:"stderrCount"`
+	Endpoints       []string  `json:"endpoints"`
+	Agent           runAgent  `json:"agent"`
 }
 
 // runAgent is the sub-agent block of a `runner list` entry. TurnState is the

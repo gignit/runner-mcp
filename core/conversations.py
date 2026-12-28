@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import remote
+from .config import remote_host
 from .identity import AGENT, PREFIX
 from .lifecycle import stop_process
 from .logs import _count_lines
@@ -59,7 +61,7 @@ def _find_run_wrapping_session(run_root: Path, runtime_name: str, session_id: st
         if resolved is None:
             continue
         d, meta = resolved
-        if meta.get("agentRuntime") != runtime_name:
+        if meta.get("remote") or meta.get("agentRuntime") != runtime_name:
             continue
         if meta.get("agentSessionId") == session_id:
             return d
@@ -236,6 +238,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
 
     raw_run_id = getattr(args, "run_id", None)
     ask_text = getattr(args, "ask", None)
+    alias = getattr(args, "remote_host", None)
+    lookup_cwd = None if alias is not None else getattr(args, "cwd", None)
 
     # Mode 4: POLL. --run-id without --ask = "pull for response on the
     # existing run." Skip all spawn logic and jump to the standard
@@ -252,7 +256,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        resolve_ns = argparse.Namespace(run_id=raw_run_id, cwd=getattr(args, "cwd", None))
+        resolve_ns = argparse.Namespace(run_id=raw_run_id, cwd=lookup_cwd)
         rdir = _resolve_run_dir(resolve_ns)
         if rdir is None:
             return 1
@@ -294,7 +298,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         if _is_runner_run_id(raw_run_id):
             # A backend ID can also be a UUIDv7. Prefer an existing
             # runner run, then let the plugins check their own stores.
-            resolve_ns = argparse.Namespace(run_id=raw_run_id, cwd=getattr(args, "cwd", None))
+            resolve_ns = argparse.Namespace(run_id=raw_run_id, cwd=lookup_cwd)
             rdir = _resolve_run_dir(resolve_ns, quiet=True)
         if rdir is not None:
             meta = _read_json(rdir / FILE_META, default={}) or {}
@@ -328,6 +332,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
                     )
                     return 1
         else:
+            if alias is not None:
+                raise ValueError("Continue a remote agent with its local Runner runId")
             # Mode 3: adoption. Treat raw_run_id as a backend session id
             # and ask the runtimes which one recognizes it.
             resolved = _resolve_session_adoption(
@@ -363,6 +369,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
             # Fall through to the fresh-conversation path with the session
             # id pre-populated so build_cmd uses -s on the first spawn.
 
+    previous = meta.get("remote", {})
+    if meta and alias is not None and alias != previous.get("alias"):
+        raise ValueError("A conversation cannot change hosts. Start a new turn without runId.")
+    if alias is None:
+        alias = previous.get("alias")
+
     # Continuation path: capture session id from prior turn's logs now (so
     # the cmd we build below has -s available).
     if rdir is not None:
@@ -378,7 +390,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     # A known backend directory outranks a caller-supplied cwd on every
     # turn. Otherwise OpenCode can lose events and Claude may fail to resume.
     agent_project_dir = adopt_cwd
-    if agent_project_dir is None and rdir is not None:
+    if alias is None and agent_project_dir is None and rdir is not None:
         agent_project_dir = meta.get("agentProjectDir") or _session_project_dir(
             runtime, backend_session_id, getattr(args, "cwd", None) or meta.get("cwd")
         )
@@ -396,7 +408,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         requested_model = requested_model.strip() or None
-    if requested_model is not None and hasattr(runtime, "validate_model"):
+    if alias is None and requested_model is not None and hasattr(runtime, "validate_model"):
         is_valid, valid_models = runtime.validate_model(requested_model)
         if not is_valid:
             model_list = "\n".join(valid_models) if valid_models else "(none found)"
@@ -419,7 +431,14 @@ def cmd_agent(args: argparse.Namespace) -> int:
     model_for_turn = requested_model or (meta.get("agentModel") if rdir is not None else None)
 
     # Resolve native session ownership before allocating its durable run directory.
-    cwd = Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").resolve()
+    host = None
+    if alias is not None:
+        remote_cwd = previous.get("cwd") if previous else args.cwd
+        backend_cmd = remote.agent_command(runtime, backend_session_id, model_for_turn)
+        host = remote_host(alias, remote_cwd, backend_cmd)
+        cwd = Path(meta.get("cwd") or ".").resolve()
+    else:
+        cwd = Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").resolve()
     check_cwd(cwd)
     # Validate the pipeline interpreter before interrupting an existing turn.
     if IS_WINDOWS:
@@ -477,7 +496,14 @@ def cmd_agent(args: argparse.Namespace) -> int:
         # converts NDJSON to readable text on stdout and mirrors raw NDJSON
         # to stderr -- both captured by runner's normal stdout.log / stderr.log
         # routing, so all the existing tools (status / grep / section) work.
-        cmd_to_run = runtime.build_cmd(backend_prompt_path, backend_session_id, model_for_turn)
+        generation = uuid.uuid4().hex
+        if host:
+            # A provider ID may have arrived during an immediate redirect.
+            backend_cmd = remote.agent_command(runtime, backend_session_id, model_for_turn)
+            host = remote_host(alias, remote_cwd, backend_cmd)
+            cmd_to_run = backend_cmd
+        else:
+            cmd_to_run = runtime.build_cmd(backend_prompt_path, backend_session_id, model_for_turn)
         started_at = int(time.time())
 
         # Capture turn-start cursors BEFORE spawn. Since logs are append-only
@@ -511,7 +537,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "name": name,
             "description": meta.get("description") or f"{runtime_name} sub-agent conversation",
             "cmd": cmd_to_run,
-            "generation": uuid.uuid4().hex,
+            "generation": generation,
             "cwd": str(cwd),
             "startedAt": started_at,
             "endedAt": None,
@@ -536,6 +562,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
         }
         if IS_WINDOWS:
             new_meta.update(shell=kind, shellPath=shell)
+        if host:
+            new_meta.update(remote=host, agentPrompt=backend_prompt_path.name)
         if context_reset:
             new_meta["agentContextReset"] = (
                 "Prior turn returned no session ID. Started fresh without provider memory."

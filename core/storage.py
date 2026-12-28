@@ -251,10 +251,14 @@ def run_context(path: Path, meta: dict | None = None, viewer: Path | None = None
     """Remote is relative to the reader. Never persist it in shared metadata or cache."""
     if meta is None:
         meta = _read_json(path / FILE_META) or {}
-    if path.parent == (viewer or project_root()):
-        cwd = meta.get("cwd")
-        return {"cwd": cwd} if cwd and cwd != str(Path.cwd()) else {}
-    return {"remoteSession": True, "cwd": meta.get("cwd"), "runRoot": str(path)}
+    context = {}
+    if meta.get("remote"):
+        context["remote"] = meta["remote"]
+    if path.parent != (viewer or project_root()):
+        context.update(remoteSession=True, cwd=meta.get("cwd"), runRoot=str(path))
+    elif meta.get("cwd") and meta["cwd"] != str(Path.cwd()):
+        context["cwd"] = meta["cwd"]
+    return context
 
 
 def gen_run_id() -> str:

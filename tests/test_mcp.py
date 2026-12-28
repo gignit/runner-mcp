@@ -93,6 +93,49 @@ class StdioTests(unittest.TestCase):
             self.assertFalse(result["isError"], text)
         return json.loads(text)
 
+    @unittest.skipIf(os.name == "nt", "Local bash SSH fixture")
+    def test_ssh_host_before_cwd(self):
+        self.close()
+        cfg = self.root / "hosts.json"
+        self.env["RUNNER_MCP_CONFIG"] = str(cfg)
+        ssh = self.root / "ssh"
+        ssh.write_text("""#!/bin/bash
+[[ "$1" == -T && "$3" == BatchMode=yes && "$5" == ConnectTimeout=10 ]] || exit 42
+if [[ "$6" == unreachable ]]; then echo 'connection failed' >&2; exit 255; fi
+exec bash -c "$7"
+""")
+        ssh.chmod(0o700)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+        self.connect()
+        path = self.root / "other project's dir"
+        (path / ".git").mkdir(parents=True)
+        options = dict(remoteHost="fixture", cwd=str(path))
+        denied = self.call("runner_start", cmd="pwd", **options, bypassSanityFilter=True, allow_error=True)
+        self.assertIn("disabled", denied["error"])
+        cfg.write_text(json.dumps({"remoteHosts": {"enabled": True, "hosts": {"fixture": {"shell": "bash"}}}}))
+        self.assertFalse(self.call("runner_start", cmd="pwd | head", **options, allow_error=True)["executed"])
+        run = self.call("runner_start", cmd="pwd", **options)
+        self.assertEqual(run["exitCode"], 0, run)
+        self.assertIn(str(path), run["stdout"][0])
+        self.assertFalse((path / RUN_DIR).exists())
+        self.assertEqual(self.call("runner_list")[0]["remote"]["alias"], "fixture")
+        bad = self.call("runner_start", remoteHost="fixture", cwd=str(path / "missing"), cmd="echo WRONG")
+        self.assertNotEqual(bad["exitCode"], 0)
+        self.assertNotIn("WRONG", str(bad.get("stdout")))
+        failure = self.call("runner_start", remoteHost="unreachable", cmd="hostname")
+        self.assertEqual(failure["exitCode"], 255)
+        self.assertIn("connection failed", failure["remote"]["error"])
+        run = self.call("runner_start", **options, cmd="sleep 30", blocking=False)
+        rid = run["runId"]
+        self.jobs.add(rid)
+        cfg.write_text("{}")
+        refused = self.call("runner_restart", runId=rid, allow_error=True)
+        self.assertIn("disabled", refused["error"])
+        self.assertEqual(self.call("runner_status", runId=rid)["state"], "running")
+        cfg.write_text(json.dumps({"remoteHosts": {"enabled": True, "hosts": {"fixture": {"shell": "bash"}}}}))
+        self.assertEqual(self.call("runner_restart", runId=rid)["remote"], run["remote"])
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
+
     def test_catalog_and_worker(self):
         tools = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list")["tools"]}
         self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
@@ -533,6 +576,8 @@ raise SystemExit(7)
             self.skipTest("No PowerShell installed")
         self.close()
         self.env.pop("RUNNER_SHELL", None)
+        cfg = self.root / "config.json"
+        self.env["RUNNER_MCP_CONFIG"] = str(cfg)
         self.connect()
         script = self.root / "Tools" / "check.ps1"
         script.parent.mkdir()
@@ -543,6 +588,11 @@ raise SystemExit(7)
         self.assertEqual(meta["shell"], expected)
         refused = self.call("runner_start", cmd="Get-Item . | Select-Object Name", allow_error=True)
         self.assertFalse(refused["executed"])
+        failure = self.call("runner_start", cmd="cmd.exe /d /c exit 37", bypassSanityFilter=True)
+        self.assertEqual(failure["exitCode"], 37)
+        cfg.write_text('{"shell":"cmd"}')
+        override = self.call("runner_start", cmd="echo %ComSpec%")
+        self.assertIn("cmd.exe", str(override["stdout"]).lower())
 
     @unittest.skipUnless(os.name == "nt", "Windows Job Objects")
     def test_windows_job_outlives_shell(self):

@@ -246,13 +246,17 @@ def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = Non
       The renderer's stderr -> runner's stderr.log (raw NDJSON +
       whatever opencode wrote to stderr).
     """
-    session_flag = f"-s {_sh_quote(session_id)} " if session_id else ""
-    model_flag = f"-m {_sh_quote(model)} " if model else ""
-    return (
-        f"opencode run --format json {model_flag}{session_flag}"
-        f"< {_sh_path(prompt_path)} "
-        f"| {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
-    )
+    return render_command(prompt_path, turn_command(session_id, model, _sh_quote))
+
+
+def turn_command(session_id, model, quote):
+    session_flag = f"-s {quote(session_id)} " if session_id else ""
+    model_flag = f"-m {quote(model)} " if model else ""
+    return f"opencode run --format json {model_flag}{session_flag}".rstrip()
+
+
+def render_command(prompt_path, cmd):
+    return f"{cmd} < {_sh_path(prompt_path)} | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
 
 
 def extract(rdir: Path) -> dict[str, Any]:

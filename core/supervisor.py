@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .identity import PREFIX
+from . import remote
 from .capture import write_chunk
 from .lifecycle import process_stamp
 from .parsing import build_sections, parse_events
@@ -165,17 +166,20 @@ def _supervise_posix(rdir: Path) -> int:
         pass
 
     devnull = os.open(os.devnull, os.O_RDONLY)
+    ssh = meta.get("remote") and not meta.get("agentRuntime")
+    if meta.get("remote") and meta.get("agentRuntime"):
+        cmd = remote.pipeline(rdir, meta)
     proc = subprocess.Popen(
-        cmd,
+        remote.argv(meta["remote"], meta["generation"], cmd) if ssh else cmd,
         # Inherit the detached supervisor's group so an explicit kill
         # still has a verifiable leader if the shell exits before its children.
-        shell=True,
+        shell=not ssh,
         stdin=devnull,
         stdout=out_slave,
         stderr=err_slave,
         env=env,
         cwd=cwd or None,
-        executable=POSIX_SHELL,
+        executable=None if ssh else meta.get("shellPath", POSIX_SHELL),
         close_fds=True,
     )
     # The slave ends belong to the child now; close ours so the masters see
@@ -329,11 +333,13 @@ def _supervise_windows(rdir: Path) -> int:
     job = _win.create_own_job(job_name)
     meta = _read_json(meta_path) or {}
     # Use the interpreter validated before publishing the run.
-    if meta.get("shellPath"):
-        kind, exe = meta["shell"], meta["shellPath"]
+    if meta.get("remote") and not meta.get("agentRuntime"):
+        kind, exe = "ssh", "ssh"
+        argv = remote.argv(meta["remote"], meta["generation"], spec["cmd"])
     else:
-        kind, exe = _win.resolve_shell()
-    argv = _win.shell_argv(kind, exe, spec["cmd"])
+        kind, exe = meta["shell"], meta["shellPath"]
+        cmd = remote.pipeline(rdir, meta) if meta.get("remote") else spec["cmd"]
+        argv = _win.shell_argv(kind, exe, cmd)
     meta["supervisorPid"] = os.getpid()
     meta["jobName"] = job_name if job else None
     meta["shell"] = kind

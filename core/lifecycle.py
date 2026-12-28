@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .parsing import Section
+from . import remote
 from .session import _maybe_capture_agent_session
 from .settings import FILE_META, IS_WINDOWS, _agents_module, _win
 from .storage import (
@@ -227,6 +228,12 @@ def stop_process(meta: dict) -> bool:
         stamp = meta.get("supervisorCreatedAt")
         if not IS_WINDOWS or not _process_alive(meta.get("supervisorPid") or 0, stamp):
             return False
+    if meta.get("remote") and _process_alive(meta.get("pid") or 0, meta.get("pidCreatedAt")):
+        try:
+            remote.stop(meta)
+        except RuntimeError:
+            if _process_alive(meta["pid"], meta.get("pidCreatedAt")):
+                raise
     if not stamp or not _kill_process_tree(meta):
         raise RuntimeError("Could not verify or signal the process group")
     for _ in range(80):

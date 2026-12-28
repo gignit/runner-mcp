@@ -233,30 +233,29 @@ def find_git_bash() -> str | None:
     return None
 
 
-def resolve_shell(*, agent: bool = False) -> tuple[str, str]:
+def resolve_shell(override: str | None = None, *, agent: bool = False) -> tuple[str, str]:
     """Return (kind, exe) for the shell that runs commands.
 
     User commands default to PowerShell so Windows paths retain backslashes.
     Generated agent commands use Bash redirection regardless of that default.
     """
-    want = os.environ.get("RUNNER_SHELL", "").strip()
+    want = (override or os.environ.get("RUNNER_SHELL", "")).strip()
     if agent:
-        if Path(want).name.lower() in ("bash.exe", "bash") and Path(want).is_file() and not _is_wsl_bash(want):
-            return "bash", want
-        exe = find_git_bash()
-        if not exe:
-            raise ValueError("Agent turns require Git Bash. Install Git for Windows and restart the client.")
-        return "bash", exe
+        if Path(want).name.lower() not in ("bash.exe", "bash"):
+            want = "bash"
     if want:
         low = Path(want).name.lower().removesuffix(".exe")
         if low in ("bash", "git-bash", "sh"):
-            exe = find_git_bash() if low != "bash" or not Path(want).is_file() else want
-            if exe:
+            exe = want if Path(want).is_file() else find_git_bash()
+            if exe and not _is_wsl_bash(exe):
                 return "bash", exe
+            if agent:
+                raise ValueError("Agent turns require Git Bash. Install Git for Windows and restart the client.")
         elif low in ("pwsh", "powershell", "cmd"):
             exe = want if Path(want).is_file() else shutil.which(low)
             if exe:
                 return low, exe
+        raise ValueError(f"Cannot resolve Windows shell {want!r}. Choose pwsh, powershell, bash or cmd.")
     for kind in ("pwsh", "powershell"):
         exe = shutil.which(kind)
         if exe:
@@ -279,7 +278,8 @@ def shell_argv(kind: str, exe: str, cmd: str) -> list[str] | str:
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            cmd,
+            # -Command normally collapses every native nonzero status to 1.
+            cmd + "\nif (!$?) { if ($LASTEXITCODE) {exit $LASTEXITCODE}; exit 1 }",
         ]
     # cmd.exe parses its own command line; hand it over verbatim.
     return f'"{exe}" /d /s /c "{cmd}"'
