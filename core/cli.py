@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from .conversations import cmd_agent, cmd_models
+from .config import config_path, default_agent, request_settings
 from .execution import cmd_restart, cmd_start
 from .guide import cmd_emit, cmd_guide, cmd_helpers
 from .lifecycle import cmd_kill
@@ -38,7 +39,7 @@ def command_tree():
     p.add_argument(
         "--blocking",
         action="store_true",
-        help=f"hold the response until terminal or {BLOCKING_WAIT_SEC}s elapses (never kills the job)",
+        help=f"wait for completion (max {BLOCKING_WAIT_SEC}s). A timeout leaves the job running.",
     )
     p.add_argument(
         "--no-blocking", dest="blocking", action="store_false", help="fire-and-forget; return immediately"
@@ -92,7 +93,7 @@ def command_tree():
     p.add_argument("--grep-stream", choices=["stdout", "stderr", "both"], default="both")
     p.add_argument("--grep-a", type=int, default=0, help="lines of context after each match")
     p.add_argument("--grep-b", type=int, default=0, help="lines of context before each match")
-    p.add_argument("--grep-limit", type=int, default=200)
+    p.add_argument("--grep-limit", type=int)
     p.add_argument("--grep-ignore-case", action="store_true")
     p.set_defaults(func=cmd_status)
 
@@ -112,14 +113,14 @@ def command_tree():
     p.add_argument("--grep-stream", choices=["stdout", "stderr", "both"], default="both")
     p.add_argument("--grep-a", type=int, default=0)
     p.add_argument("--grep-b", type=int, default=0)
-    p.add_argument("--grep-limit", type=int, default=200)
+    p.add_argument("--grep-limit", type=int)
     p.add_argument("--grep-ignore-case", action="store_true")
     p.set_defaults(func=cmd_section)
 
     # wait-for
     p = sub.add_parser(
         "wait-for",
-        help=f"block until a regex appears in logs (or run exits / {BLOCKING_WAIT_SEC}s elapses)",
+        help=f"block until a regex appears in logs (or run exits / wait elapses, max {BLOCKING_WAIT_SEC}s)",
     )
     p.add_argument("--run-id", required=True)
     p.add_argument("--pattern", required=True, help="regex to look for")
@@ -136,7 +137,7 @@ def command_tree():
     p.add_argument("--stream", choices=["stdout", "stderr", "both"], default="both")
     p.add_argument("--A", dest="a", type=int, default=0, help="lines of context after each match")
     p.add_argument("--B", dest="b", type=int, default=0, help="lines of context before each match")
-    p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--limit", type=int)
     p.add_argument("--ignore-case", action="store_true")
     p.add_argument(
         "--all-turns",
@@ -207,12 +208,12 @@ def command_tree():
         help="start, continue, adopt, or poll a sub-agent conversation",
     )
     # No argparse default: cmd_agent must distinguish "omitted" (inherit
-    # the conversation's backend on continuation, opencode for new
+    # the conversation's backend on continuation, configured default for new
     # conversations) from an explicit choice (mismatch-checked).
     p.add_argument(
         "--agent",
         default=None,
-        help="agent runtime name (default: opencode for new "
+        help="agent runtime name (configured default for new "
         "conversations; continuations inherit the "
         "conversation's backend)",
     )
@@ -236,7 +237,7 @@ def command_tree():
         "--blocking",
         action="store_true",
         default=True,
-        help=f"hold the response until the turn completes or {BLOCKING_WAIT_SEC}s elapses (default)",
+        help=f"wait for a reply (max {BLOCKING_WAIT_SEC}s). A timeout leaves the turn running.",
     )
     p.add_argument(
         "--no-blocking",
@@ -264,13 +265,21 @@ def command_tree():
 def diagnostics(args):
     agents = _agents_module()
     details = {}
+    try:
+        default = default_agent(agents)
+    except ValueError as exc:
+        args.config_errors.append(str(exc))
+        default = None
     for name in agents.names():
         backend = agents.get(name)
         command = getattr(backend, "command", None)
-        executable = command()[0] if command else name
-        details[name] = dict(
-            executable=shutil.which(executable), loaded=backend is not None, error=agents.errors.get(name)
-        )
+        error = agents.errors.get(name)
+        try:
+            executable = shutil.which(command()[0] if command else name)
+        except (OSError, ValueError, RuntimeError) as exc:
+            executable, error = None, str(exc)
+            args.config_errors.append(error)
+        details[name] = dict(executable=executable, loaded=backend is not None, error=error)
     print(
         json.dumps(
             dict(
@@ -278,6 +287,9 @@ def diagnostics(args):
                 root=str(Path(__file__).resolve().parents[1]),
                 python=sys.executable,
                 state=str(STATE_HOME),
+                configPath=str(config_path()),
+                configErrors=args.config_errors,
+                defaultAgent=default,
                 agents=details,
             )
         )
@@ -290,7 +302,8 @@ def main(argv=None, *, mcp=False) -> int:
     args = parser.parse_args(argv)
     args.mcp = mcp
     try:
-        return args.func(args)
+        with request_settings(args):
+            return args.func(args)
     except (OSError, RuntimeError, ValueError, sqlite3.Error, re.error) as exc:
         print(json.dumps(dict(error=str(exc), code=type(exc).__name__)), file=sys.stderr)
         return 1

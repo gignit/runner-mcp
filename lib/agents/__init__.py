@@ -91,7 +91,7 @@ class AgentBackend(Protocol):
 
 
 def description() -> str:
-    return f"Backend (default {DEFAULT_AGENT}). Continue using the same backend. " + " ".join(
+    return f"New conversations use agents.default ({DEFAULT_AGENT} unless configured). Continuations keep their backend. " + " ".join(
         AGENT_REGISTRY.values()
     )
 

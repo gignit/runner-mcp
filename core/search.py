@@ -11,12 +11,12 @@ from typing import Any
 from .identity import PREFIX
 from .logs import PREVIEW_CHARS, fit_preview
 from .parsing import _read_log_line
-from .settings import FILE_STDERR, FILE_STDOUT
+from .settings import FILE_STDERR, FILE_STDOUT, GREP_LIMIT
 
 
 def preview_budget(args: argparse.Namespace) -> int:
     # The local TUI uses the CLI directly and has its own display rules.
-    return PREVIEW_CHARS if getattr(args, "mcp", False) else sys.maxsize
+    return getattr(args, "preview_chars", PREVIEW_CHARS) if getattr(args, "mcp", False) else sys.maxsize
 
 
 def match_excerpt(match: re.Match[str], budget: int = PREVIEW_CHARS) -> str:
@@ -93,7 +93,7 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
             stream=getattr(args, "grep_stream", None) or "both",
             a=int(getattr(args, "grep_a", 0) or 0),
             b=int(getattr(args, "grep_b", 0) or 0),
-            limit=int(getattr(args, "grep_limit", 0) or 200),
+            limit=int(getattr(args, "grep_limit", 0) or GREP_LIMIT),
             ignore_case=bool(getattr(args, "grep_ignore_case", False)),
             budget=max(budget // 2, budget - size),
         )
@@ -117,7 +117,7 @@ def _run_grep(
     stream: str = "both",
     a: int = 0,
     b: int = 0,
-    limit: int = 200,
+    limit: int = GREP_LIMIT,
     budget: int = PREVIEW_CHARS,
     ignore_case: bool = False,
     line_bounds: dict[str, tuple[int, int]] | None = None,

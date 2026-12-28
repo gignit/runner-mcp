@@ -27,7 +27,9 @@ class StdioTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         (self.root / ".git").mkdir()
-        self.env = dict(os.environ, XDG_STATE_HOME=str(self.root / "state"))
+        self.config = self.root / "config.json"
+        self.env = dict(os.environ, XDG_STATE_HOME=str(self.root / "state"),
+                        RUNNER_MCP_CONFIG=str(self.config))
         if os.name == "nt":
             self.env["RUNNER_SHELL"] = "cmd"
         self.jobs = set()
@@ -215,6 +217,30 @@ exec bash -c "$7"
         meta = self.call("runner_status", runId=run["runId"], verbose=True)["meta"]
         self.assertEqual(meta["cmd"], cmd)
         self.assertTrue(meta["bypassSanityFilter"])
+
+    def test_configured_wait_is_per_request_and_never_a_job_timeout(self):
+        for bad in (True, 0, 541, "2"):
+            self.config.write_text(json.dumps({"blockingWaitSec": bad}))
+            error = self.call("runner_start", cmd="echo wrong", allow_error=True)
+            self.assertIn("blockingWaitSec", error["error"])
+        self.assertEqual(self.call("runner_list"), [])
+        self.config.write_text('{"blockingWaitSec":1}')
+        run = self.call("runner_start", cmd=self.service())
+        rid = run["runId"]
+        self.jobs.add(rid)
+        self.assertTrue(run["stillRunning"])
+        self.assertEqual(run["blockingWaitSec"], 1)
+        self.assertIn("1s", run["followUp"])
+        ready = self.call("runner_wait_for", runId=rid, pattern="never")
+        self.assertEqual((ready["waitSec"], ready["outcome"]), (1, "timeout"))
+        self.config.write_text('{"blockingWaitSec":2}')
+        status = self.call("runner_status", runId=rid)
+        self.assertEqual(status["blockingWaitSec"], 2)
+        self.config.write_text("{")
+        self.assertEqual(self.call("runner_list")[0]["runId"], rid)
+        self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
+        self.assertIn("error", self.call("runner_restart", runId=rid, allow_error=True))
+        self.assertTrue(self.call("runner_kill", runId=rid)["killed"])
 
     def test_parallel_names_and_restarts(self):
         for i in range(4):
@@ -672,12 +698,28 @@ else:
 """
         )
         cli.chmod(0o755)
-        self.env["RUNNER_MCP_COPILOT_BIN"] = str(cli)
+        self.env.pop("RUNNER_MCP_COPILOT_BIN", None)
+        self.env["PATH"] = "/usr/bin:/bin"
+        options = dict(default="copilot", executables={"copilot": str(cli)}, stallSec=1)
+        self.config.write_text(json.dumps(dict(agents=options, blockingWaitSec=1)))
         self.connect()
-        rid = self.call(AGENT, agent="copilot", ask="initial", blocking=False)["runId"]
+        rid = self.call(AGENT, ask="initial", blocking=False)["runId"]
         self.jobs.add(rid)
         self.call("runner_wait_for", runId=rid, stream="stderr", pattern=sid)
+        poll = self.call(AGENT, runId=rid)
+        self.assertEqual(poll["blockingWaitSec"], 1)
+        self.assertTrue(self.call("runner_list")[0]["stalled"])
+        self.config.write_text('{"agents":{"default":"invalid","executables":{"copilot":"missing-cli-fixture"}}}')
+        self.assertIn("agents.default", self.call(AGENT, ask="new", allow_error=True)["error"])
+        failed = self.call(AGENT, runId=rid, ask="do not interrupt", allow_error=True)
+        self.assertIn("agents.executables.copilot", failed["error"])
+        self.config.write_text("{}")
+        failed = self.call(AGENT, runId=rid, ask="missing fallback", allow_error=True)
+        self.assertIn("Cannot find copilot", failed["error"])
+        self.assertEqual((self.root / RUN_DIR / rid / "prompt.md").read_text(), "initial")
         self.assertEqual(self.call("runner_status", runId=rid, wait=False)["agent"]["turnState"], "running")
+        options["default"] = "codex"
+        self.config.write_text(json.dumps(dict(agents=options)))
         second = self.call(AGENT, runId=rid, ask="redirect")
         self.assertTrue(second["agent"]["processAlive"])
         self.assertEqual(second["finalReply"]["text"], "redirect")
@@ -997,6 +1039,21 @@ print('::run:: {"v":"section_end","name":"work","status":"ok"}')
             self.assertTrue(data[stream][0].startswith("   1: first"))
             self.assertTrue(data[stream][-1].endswith("last"))
 
+        # A reporting error in one field must not relax other valid limits.
+        self.config.write_text('{"blockingWaitSec":false,"mcp":{"previewChars":32000,"grepLimit":1}}')
+        rid = data["runId"]
+        reply = self.call("runner_status", runId=rid, grep="first", grepA=200)
+        lines = reply["stdout"] + reply["stderr"]
+        hits = reply["grep"]["matches"]
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(all(": " in line and line.endswith("last") for line in lines))
+        self.assertLessEqual(sum(map(len, lines + [hits[0]["line"]])), 32000)
+        self.assertEqual(len(self.call("runner_grep", runId=rid, pattern="first")["matches"]), 1)
+        self.assertEqual(len(self.call("runner_grep", runId=rid, pattern="first", limit=3)["matches"]), 3)
+        self.assertIn("x" * 100, (self.root / RUN_DIR / rid / "stdout.log").read_text())
+        self.config.write_text('{"mcp":{"previewChars":64001}}')
+        self.assertIn("previewChars", self.call("runner_start", cmd=cmd, allow_error=True)["error"])
+
     def test_section_shares_space_with_embedded_grep(self):
         cmd = self.script(
             """import sys
@@ -1258,20 +1315,22 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         self.env.pop("RUNNER_MCP_COPILOT_BIN", None)
         self.env.pop("RUNNER_MCP_CODEX_BIN", None)
         self.env.pop("RUNNER_MCP_CLAUDE_BIN", None)
+        self.env.pop("RUNNER_MCP_OPENCODE_BIN", None)
         self.connect()
         workspace = self.root / "workspace"
         (workspace / ".git").mkdir(parents=True)
         for name in ("opencode", "claude", "codex", "copilot"):
             with self.subTest(agent=name):
                 sid = "ses_fixture" if name == "opencode" else str(uuid.uuid4())
-                cli = self.root / name
+                cli = self.root / ("provider's fixture " + name)
+                self.config.write_text(json.dumps({"agents": {"executables": {name: str(cli)}}}))
                 cli.write_text(
                     f"#!{sys.executable}\n"
                     + f"sid = {sid!r}\n"
                     + r"""
 import sys, json
 from pathlib import Path
-name = Path(sys.argv[0]).name
+name = Path(sys.argv[0]).name.split()[-1]
 args = sys.argv[1:]
 prompt = next((a for a in args if a.startswith("--prompt=")), "") or sys.stdin.read()
 assert "fixture" in prompt

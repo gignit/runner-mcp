@@ -277,7 +277,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                 if idle is not None:
                     entry["idleSec"] = idle
                     entry["agent"]["idleSec"] = idle
-            elif idle is not None and idle >= AGENT_STALL_SEC:
+            elif idle is not None and idle >= getattr(args, "stall_sec", AGENT_STALL_SEC):
                 # Stall: a turn still in flight with BOTH output streams
                 # silent past AGENT_STALL_SEC. The backend stream almost
                 # certainly died mid-turn (opencode ends the turn without a

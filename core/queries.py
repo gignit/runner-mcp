@@ -27,6 +27,7 @@ from .settings import (
     FILE_META,
     FILE_STDERR,
     FILE_STDOUT,
+    GREP_LIMIT,
     SECTION_LOG_TAIL,
     SECTION_STDERR_TAIL,
     _agents_module,
@@ -165,10 +166,8 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         print(json.dumps({"error": f"invalid regex: {e}"}), file=sys.stderr)
         return 1
 
-    # Fixed wait sized below the MCP transport limit. The agent can't
-    # actually raise that cap, so exposing a timeoutSec knob would be a
-    # footgun. On elapse, the run keeps going and the agent re-calls.
-    wait_sec = BLOCKING_WAIT_SEC
+    # The operator can shorten the wait for clients with lower timeouts.
+    wait_sec = getattr(args, "wait_sec", BLOCKING_WAIT_SEC)
     stream_arg = args.stream or "both"
     streams: list[tuple[str, Path]] = []
     if stream_arg in ("stdout", "both"):
@@ -251,7 +250,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         if time.monotonic() >= deadline:
             outcome = "timeout"
             break
-        wait_interval(poll_sec)
+        wait_interval(min(poll_sec, max(0, deadline - time.monotonic())))
 
     elapsed = round(time.monotonic() - started_at, 2)
     response: dict[str, Any] = {
@@ -363,7 +362,7 @@ def cmd_grep(args: argparse.Namespace) -> int:
         stream=args.stream or "both",
         a=int(args.a or 0),
         b=int(args.b or 0),
-        limit=int(args.limit or 200),
+        limit=int(args.limit or GREP_LIMIT),
         ignore_case=bool(args.ignore_case),
         budget=preview_budget(args),
         line_bounds=line_bounds,

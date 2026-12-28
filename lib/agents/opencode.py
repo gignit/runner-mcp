@@ -37,6 +37,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from core.config import agent_executable
+
 from .common import (
     _current_turn_byte_bounds,
     _exe,
@@ -141,6 +143,10 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     return {"projectDir": None, "sameProject": True, "database": None}
 
 
+def command() -> list[str]:
+    return [agent_executable("opencode") or "opencode"]
+
+
 def list_models(provider: str) -> list[str]:
     """Return the valid `provider/model` identifiers for one provider.
 
@@ -153,7 +159,7 @@ def list_models(provider: str) -> list[str]:
         return []
     try:
         proc = subprocess.run(
-            [_exe("opencode"), "models", provider],
+            [_exe(command()[0]), "models", provider],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             encoding="utf-8",
@@ -184,7 +190,7 @@ def available_models() -> list[dict[str, Any]]:
     """
     try:
         proc = subprocess.run(
-            [_exe("opencode"), "models"],
+            [_exe(command()[0]), "models"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             encoding="utf-8",
@@ -246,13 +252,13 @@ def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = Non
       The renderer's stderr -> runner's stderr.log (raw NDJSON +
       whatever opencode wrote to stderr).
     """
-    return render_command(prompt_path, turn_command(session_id, model, _sh_quote))
+    return render_command(prompt_path, turn_command(session_id, model, _sh_quote, _sh_path(command()[0])))
 
 
-def turn_command(session_id, model, quote):
+def turn_command(session_id, model, quote, exe="opencode"):
     session_flag = f"-s {quote(session_id)} " if session_id else ""
     model_flag = f"-m {quote(model)} " if model else ""
-    return f"opencode run --format json {model_flag}{session_flag}".rstrip()
+    return f"{exe} run --format json {model_flag}{session_flag}".rstrip()
 
 
 def render_command(prompt_path, cmd):

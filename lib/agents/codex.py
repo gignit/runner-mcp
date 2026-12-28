@@ -18,6 +18,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from core.config import agent_executable
+
 from .common import (
     _current_turn_byte_bounds,
     _exe,
@@ -171,7 +173,7 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 
 def command() -> list[str]:
-    return [os.environ.get("RUNNER_MCP_CODEX_BIN") or "codex"]
+    return [agent_executable("codex") or "codex"]
 
 
 def build_cmd(
@@ -186,7 +188,7 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
-    cmd = turn_command(session_id, model, _sh_quote, _sh_quote(command()[0]))
+    cmd = turn_command(session_id, model, _sh_quote, _sh_path(command()[0]))
     return render_command(prompt_path, cmd)
 
 

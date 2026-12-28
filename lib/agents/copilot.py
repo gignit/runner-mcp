@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 
+from core.config import agent_executable
+
 from .common import (
     _current_turn_byte_bounds,
     _python_sh,
@@ -51,12 +53,12 @@ def find_session(session_id: str, cwd: str | None = None) -> dict | None:
 
 
 def command() -> list[str]:
-    return [os.environ.get("RUNNER_MCP_COPILOT_BIN") or "copilot"]
+    return [agent_executable("copilot") or "copilot"]
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
     parts = [
-        _sh_quote(command()[0]),
+        _sh_path(command()[0]),
         "--output-format json --stream off --no-ask-user --allow-all-tools",
     ]
     if session_id:

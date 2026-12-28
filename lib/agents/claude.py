@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from core.config import agent_executable
+
 from .common import (
     _current_turn_byte_bounds,
     _output_line_count,
@@ -89,7 +91,7 @@ MODELS_NOTE = "Advisory Claude Code catalog. Full model IDs are also accepted."
 
 def command() -> list[str]:
     """Prefer the operator's override, then PATH and the native install."""
-    for candidate in (os.getenv("RUNNER_MCP_CLAUDE_BIN"), "claude", str(Path.home() / ".local/bin/claude")):
+    for candidate in (agent_executable("claude"), "claude", str(Path.home() / ".local/bin/claude")):
         path = shutil.which(candidate) if candidate else None
         if not path:
             continue

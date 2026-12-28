@@ -11,7 +11,7 @@ from .logs import _count_lines, log_preview
 from .parsing import ParsedEvent, Section, _read_log_line
 from .search import _detect_endpoints
 from .session import _maybe_capture_agent_session
-from .settings import BLOCKING_WAIT_SEC, DEFAULT_POLL_SEC, FILE_STDERR, FILE_STDOUT
+from .settings import DEFAULT_POLL_SEC, FILE_STDERR, FILE_STDOUT
 from .storage import run_context
 from .summary import _build_test_summary
 
@@ -294,35 +294,16 @@ def _scan_for_warnings(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def _attach_still_running(response: dict[str, Any], meta: dict[str, Any]) -> None:
-    """Attach the standard 'still running, just call X again' fields to
-    a status response. Used by both the runner_start blocking return
-    path and runner_status's own auto-wait path so the agent sees the
-    same protocol regardless of which tool surfaced it.
-
-    The followUp message points at the right poll tool: sub-agent runs
-    poll via research_and_code_assistant_agent (with just runId, no
-    ask); everything else polls via runner_status.
-    """
+def _attach_still_running(response: dict[str, Any], meta: dict[str, Any], wait_sec: int) -> None:
     response["stillRunning"] = True
-    response["blockingWaitSec"] = BLOCKING_WAIT_SEC
-    run_id = meta.get("runId")
-    if meta.get("agentRuntime"):
-        response["followUp"] = (
-            f"The {BLOCKING_WAIT_SEC}s wait window elapsed; the sub-agent "
-            f"turn is STILL ACTIVE (NOT killed). Call "
-            f"{AGENT} with just runId={run_id!r} "
-            f"(no ask) to keep waiting for the response -- it auto-waits "
-            f"another {BLOCKING_WAIT_SEC}s and returns finalReply when "
-            f"ready. Repeat until terminal:true. Use {PREFIX}_kill to abort."
-        )
-    else:
-        response["followUp"] = (
-            f"The {BLOCKING_WAIT_SEC}s wait window elapsed; the run is STILL ACTIVE "
-            f"(NOT killed). Just call {PREFIX}_status with runId={run_id!r} "
-            f"again -- it will automatically wait another {BLOCKING_WAIT_SEC}s for "
-            f"this blocking run. Repeat until terminal:true. Use {PREFIX}_kill to abort."
-        )
+    response["blockingWaitSec"] = wait_sec
+    run_id = meta["runId"]
+    tool = AGENT if meta.get("agentRuntime") else f"{PREFIX}_status"
+    poll = "omit ask" if meta.get("agentRuntime") else "set wait=true"
+    response["followUp"] = (
+        f"The {wait_sec}s wait ended. The run is still active. Call {tool} with "
+        f"runId={run_id!r} ({poll}) until terminal. Use {PREFIX}_kill to stop it."
+    )
 
 
 def _suggest_poll_after(state: str, stalled_for_sec: int, new_event_count: int) -> int | None:

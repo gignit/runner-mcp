@@ -58,7 +58,7 @@ def _replaced(rdir: Path) -> RuntimeError:
     )
 
 
-def snapshot(rdir: Path, wait: bool):
+def snapshot(rdir: Path, wait: bool, wait_sec: int = BLOCKING_WAIT_SEC):
     """Wait on lifecycle signals. Parse command output only for the returned snapshot."""
     start = time.monotonic()
     last_stream = None
@@ -79,9 +79,9 @@ def snapshot(rdir: Path, wait: bool):
                 meta, synth, turn = _settle_agent_turn(rdir, meta, [], synth)
                 last_stream = stream
         elapsed = time.monotonic() - start
-        if not wait or _run_is_terminal(synth, turn) or elapsed >= BLOCKING_WAIT_SEC:
+        if not wait or _run_is_terminal(synth, turn) or elapsed >= wait_sec:
             break
-        wait_interval(min(_next_poll_interval(elapsed), BLOCKING_WAIT_SEC - elapsed))
+        wait_interval(min(_next_poll_interval(elapsed), wait_sec - elapsed))
     while True:
         events = (
             []
@@ -106,7 +106,8 @@ def snapshot(rdir: Path, wait: bool):
 
 
 def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
-    meta, events, sections, synth, turn = snapshot(rdir, True)
+    wait_sec = getattr(args, "wait_sec", BLOCKING_WAIT_SEC)
+    meta, events, sections, synth, turn = snapshot(rdir, True, wait_sec)
     terminal = _run_is_terminal(synth, turn)
     response = _build_status_response(
         events=events,
@@ -128,7 +129,7 @@ def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
     # _attach_still_running picks the right hint based on
     # meta.agentRuntime.
     if not terminal:
-        _attach_still_running(response, meta)
+        _attach_still_running(response, meta, wait_sec)
     finish_preview(response, rdir, args)
     print(json.dumps(response, indent=2 if getattr(args, "pretty", False) else None))
     return 0
@@ -184,7 +185,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     else:
         should_wait = bool(wait_arg)
 
-    meta, events, sections, synth, turn = snapshot(rdir, should_wait)
+    wait_sec = getattr(args, "wait_sec", BLOCKING_WAIT_SEC)
+    meta, events, sections, synth, turn = snapshot(rdir, should_wait, wait_sec)
 
     # Persist final state if the synthesizer detected a crash and meta is stale
     if synth["state"] != meta.get("state") or synth.get("exitCode") != meta.get("exitCode"):
@@ -264,7 +266,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     # "stillRunning + followUp" fields the blocking start path uses --
     # the agent's protocol stays uniform across both entry points.
     if should_wait and not _run_is_terminal(synth, turn):
-        _attach_still_running(response, meta)
+        _attach_still_running(response, meta, wait_sec)
 
     finish_preview(response, rdir, args)
 

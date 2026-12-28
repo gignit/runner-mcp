@@ -43,10 +43,6 @@ FILE_LIST_CACHE = "list_cache.json"  # cached scoreboard entry for terminal runs
 FILE_TRACKER = "tracker.json"  # per-(agent,run) last_event_seen + last_stderr_line
 
 
-# Stall threshold: if no event arrives for this long, status reports
-# stalled_for_sec > 0 so the agent can decide to investigate.
-STALL_HEARTBEAT_SEC = 0  # 0 = always report; agent decides what's "stalled"
-
 # Agent-turn stall threshold. A sub-agent run whose process is still ALIVE
 # but has produced no stdout for this long is almost certainly a dead
 # opencode stream (the turn ended mid-output without a reason=stop / error
@@ -58,8 +54,8 @@ AGENT_STALL_SEC = 300
 # Default poll cadence the runner suggests via pollAfterSec
 DEFAULT_POLL_SEC = 15
 
-# Default count of new stderr lines sampled on terminal-failed run
-STDERR_SAMPLE_LIMIT = 3
+# Default number of matches in standalone and embedded grep.
+GREP_LIMIT = 200
 
 # Default count of recent events returned in `runner_section` logTail
 SECTION_LOG_TAIL = 10

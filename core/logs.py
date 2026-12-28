@@ -25,7 +25,7 @@ def fit_preview(groups: list[list[str]], budget: int) -> bool:
             break
         budget -= size
 
-    marker = " …[omitted]… "
+    marker = " …[omitted]… " if width >= 32 else "…"
     left = (width - len(marker)) // 2
     right = width - len(marker) - left
     for group in groups:

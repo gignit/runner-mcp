@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 import uuid
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import remote
-from .config import remote_host
+from .config import default_agent, remote_host
 from .identity import AGENT, PREFIX
 from .lifecycle import stop_process
 from .logs import _count_lines
@@ -221,21 +222,6 @@ def cmd_agent(args: argparse.Namespace) -> int:
     # continuation inherits the run's own backend from meta.agentRuntime
     # -- callers shouldn't need to repeat `agent` on every turn.
     requested_runtime = (getattr(args, "agent", None) or "").strip() or None
-    runtime_name = requested_runtime or agents.DEFAULT_AGENT
-    runtime = agents.get(runtime_name)
-    if runtime is None:
-        available = agents.names() if hasattr(agents, "names") else []
-        print(
-            json.dumps(
-                {
-                    "error": f"unknown agent runtime: {runtime_name!r}",
-                    "available": available,
-                }
-            ),
-            file=sys.stderr,
-        )
-        return 2
-
     raw_run_id = getattr(args, "run_id", None)
     ask_text = getattr(args, "ask", None)
     alias = getattr(args, "remote_host", None)
@@ -293,8 +279,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
     meta: dict[str, Any] = {}
     adopting_session_id: str | None = None
     adopt_cwd: str | None = None
-    raw_run_id = getattr(args, "run_id", None)
-    if raw_run_id:
+    if not raw_run_id:
+        runtime_name = requested_runtime or default_agent(agents)
+        runtime = agents.get(runtime_name)
+        if runtime is None:
+            raise ValueError(f"Unavailable agent {runtime_name!r}, expected one of {agents.names()}")
+    else:
         if _is_runner_run_id(raw_run_id):
             # A backend ID can also be a UUIDv7. Prefer an existing
             # runner run, then let the plugins check their own stores.
@@ -302,35 +292,36 @@ def cmd_agent(args: argparse.Namespace) -> int:
             rdir = _resolve_run_dir(resolve_ns, quiet=True)
         if rdir is not None:
             meta = _read_json(rdir / FILE_META, default={}) or {}
-            if meta.get("agentRuntime"):
-                if requested_runtime and meta["agentRuntime"] != requested_runtime:
-                    print(
-                        json.dumps(
-                            {
-                                "error": f"run {raw_run_id} is a {meta['agentRuntime']} conversation, "
-                                f"cannot continue with {requested_runtime}",
-                            }
-                        ),
-                        file=sys.stderr,
-                    )
-                    return 1
-                # No explicit --agent (or it matches): continue on the
-                # backend the conversation started with.
-                runtime_name = meta["agentRuntime"]
-                runtime = agents.get(runtime_name)
-                if runtime is None:
-                    available = agents.names() if hasattr(agents, "names") else []
-                    print(
-                        json.dumps(
-                            {
-                                "error": f"run {raw_run_id} uses agent runtime "
-                                f"{runtime_name!r}, which is not available",
-                                "available": available,
-                            }
-                        ),
-                        file=sys.stderr,
-                    )
-                    return 1
+            if not meta.get("agentRuntime"):
+                raise ValueError("This run is not an agent conversation")
+            if requested_runtime and meta["agentRuntime"] != requested_runtime:
+                print(
+                    json.dumps(
+                        {
+                            "error": f"run {raw_run_id} is a {meta['agentRuntime']} conversation, "
+                            f"cannot continue with {requested_runtime}",
+                        }
+                    ),
+                    file=sys.stderr,
+                )
+                return 1
+            # No explicit --agent (or it matches): continue on the
+            # backend the conversation started with.
+            runtime_name = meta["agentRuntime"]
+            runtime = agents.get(runtime_name)
+            if runtime is None:
+                available = agents.names() if hasattr(agents, "names") else []
+                print(
+                    json.dumps(
+                        {
+                            "error": f"run {raw_run_id} uses agent runtime "
+                            f"{runtime_name!r}, which is not available",
+                            "available": available,
+                        }
+                    ),
+                    file=sys.stderr,
+                )
+                return 1
         else:
             if alias is not None:
                 raise ValueError("Continue a remote agent with its local Runner runId")
@@ -374,6 +365,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
         raise ValueError("A conversation cannot change hosts. Start a new turn without runId.")
     if alias is None:
         alias = previous.get("alias")
+
+    # An invalid local launcher must not replace a still-working turn.
+    if alias is None and hasattr(runtime, "command"):
+        executable = runtime.command()[0]
+        if not shutil.which(executable):
+            raise ValueError(f"Cannot find {runtime_name} executable: {executable}")
 
     # Continuation path: capture session id from prior turn's logs now (so
     # the cmd we build below has -s available).
@@ -455,8 +452,6 @@ def cmd_agent(args: argparse.Namespace) -> int:
         # Continuation preserves the append-only transcript.
         run_id = meta.get("runId") or args.run_id
         name = meta.get("name") or f"{runtime_name}-agent"
-        if not meta.get("agentRuntime"):
-            raise ValueError("This run is not an agent conversation")
     with run_lock(rdir):
         if meta:
             current = _read_json(rdir / FILE_META)
