@@ -20,6 +20,7 @@ from .settings import (
     FILE_STDOUT,
 )
 from .storage import (
+    RunChanged,
     _atomic_write_json,
     _read_json,
     reference_target,
@@ -100,6 +101,27 @@ def _reconcile_running_meta(d: Path, meta: dict[str, Any]) -> dict[str, Any]:
     return meta
 
 
+def _list_snapshot(local: Path) -> tuple[Path, dict, dict, dict | None] | None:
+    """Retry only the row whose metadata changed during a corrective write."""
+    for _ in range(2):
+        resolved = resolve_entry(local)
+        if resolved is None:
+            return None
+        d, meta = resolved
+        try:
+            # Reconcile before fingerprinting. Session capture may write
+            # metadata too, but is unnecessary for a cached terminal row.
+            meta = _reconcile_running_meta(d, meta)
+            key = _list_cache_key(d, meta["generation"])
+            cached = _load_list_entry_cache(d, key) if meta["state"] == "exited" else None
+            if cached is None:
+                meta = _maybe_capture_agent_session(d, meta)
+            return d, meta, key, cached
+        except RunChanged:
+            continue
+    return None
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     """List runs as a scoreboard. For each run, returns enough signal that
     an agent can answer "what's running and is it healthy?" in one call:
@@ -117,8 +139,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     runs: list[dict[str, Any]] = []
     now = int(time.time())
     for local in sorted(project_root.iterdir(), reverse=True):
-        resolved = resolve_entry(local)
-        if resolved is None:
+        row = _list_snapshot(local)
+        if row is None:
             target = reference_target(local)
             if target is not None:
                 runs.append(
@@ -131,23 +153,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                     )
                 )
             continue
-        d, meta = resolved
-        # Self-heal first: if meta says 'running' but the PID is gone, persist
-        # state=exited to meta.json NOW (parity with cmd_status). This must
-        # happen BEFORE the cache read -- rewriting meta.json bumps its mtime
-        # and invalidates any stale 'running' cache entry, so a crashed run
-        # can never stay 'running' in the scoreboard.
-        meta = _reconcile_running_meta(d, meta)
-
-        # Terminal runs are immutable: their scoreboard entry is cached in
-        # the run dir after first computation so history-heavy projects
-        # don't re-parse every old log on every list call. The cache is
-        # fingerprinted on meta/stdout/stderr size+mtime, so any change
-        # falls through to the full computation below.
-        # Use the same key for read and write. A delayed write after a
-        # restart must still describe the generation we actually read.
-        key = _list_cache_key(d, meta["generation"])
-        cached_entry = _load_list_entry_cache(d, key) if meta["state"] == "exited" else None
+        d, meta, key, cached_entry = row
         if cached_entry is not None:
             entry = dict(cached_entry)
             entry["runRoot"] = str(d)
@@ -159,10 +165,6 @@ def cmd_list(args: argparse.Namespace) -> int:
                     pass
             runs.append(entry | run_context(d, meta, project_root))
             continue
-        # Capture/refresh agent summary for any agent-conversation runs so
-        # the scoreboard surfaces sessionId + turn count without the agent
-        # having to runner_status each run individually.
-        meta = _maybe_capture_agent_session(d, meta)
         # As in status and finalization, a transcript may quote runnerlog examples.
         events = (
             []

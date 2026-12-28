@@ -336,6 +336,20 @@ update_run(Path(sys.argv[1]), {"generation":"A"}, **{sys.argv[2]:True})
             self.assertEqual(self.command("list")[0]["state"], "exited")
         self.assertEqual(self.command("list")[0]["state"], "starting")
 
+    def test_list_reloads_a_replaced_run_without_losing_the_other_rows(self):
+        other = self.path.with_name(storage.gen_run_id())
+        other.mkdir()
+        storage._atomic_write_json(other / "meta.json", dict(
+            self.before, runId=other.name, runRoot=str(other), state="exited", exitCode=0, pid=0,
+        ))
+        def replace(_):
+            storage._atomic_write_json(self.meta, dict(self.before, generation="B", state="starting", pid=0))
+            return False
+
+        with patch.object(scoreboard, "run_alive", side_effect=replace):
+            rows = {r["runId"]: r["state"] for r in self.command("list")}
+        self.assertEqual(rows, {self.rid: "starting", other.name: "exited"})
+
     def test_stale_writer_rejected(self):
         storage._atomic_write_json(self.meta, dict(self.before, generation="B"))
         with self.assertRaises(RuntimeError):

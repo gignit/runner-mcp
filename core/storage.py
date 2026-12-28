@@ -138,12 +138,16 @@ def run_lock(rdir: Path):
         yield
 
 
+class RunChanged(RuntimeError):
+    """A concurrent restart, redirect or purge invalidated the snapshot."""
+
+
 def update_run(rdir: Path, expected: dict, **changes) -> dict:
     """Merge a field-level update only into the generation that produced it."""
     with run_lock(rdir):
         latest = _read_json(rdir / FILE_META) or {}
         if not latest or latest.get("generation") != expected.get("generation"):
-            raise RuntimeError("Run changed during operation. Refresh its status.")
+            raise RunChanged("Run changed during operation. Refresh its status.")
         if latest.get("state") == "exited" and "state" in changes:
             return latest
         latest.update(changes)
