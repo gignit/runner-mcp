@@ -58,8 +58,8 @@ Use the matching tool names in the examples below.
 To remove only the comparison install, preview with
 `RUNNER_MCP_PREFIX=runner2 sh install.sh --uninstall` and add `--yes`
 to confirm. On Windows use `.\install.ps1 -Prefix runner2 -Uninstall`
-and add `-Yes`. After comparison, change `INSTALL_PREFIX` to `runner`
-and reinstall to replace the original. Changing the prefix does not
+and add `-Yes`. Keep `INSTALL_PREFIX` set to `runner2` until a switch
+is explicitly approved. Changing the prefix does not
 move existing jobs. Restart the client after changing registrations.
 
 ### Standard installation
@@ -67,7 +67,8 @@ move existing jobs. Restart the client after changing registrations.
 The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
 `~/.local/share/runner-mcp`) and the CLIs in `~/.local/bin`. It checks PATH
 before registering with OpenCode, Claude Code, Codex, GitHub Copilot and
-Grok. It also checks for existing VS Code, Insiders and Cursor profiles.
+Grok. OpenCode 2 uses `mcp.servers` and earlier versions use `mcp`.
+The installer also checks for existing VS Code, Insiders and Cursor profiles.
 These are MCP clients. The four delegation backends are listed below.
 Set `RUNNER_MCP_NO_REGISTER=1` to skip registration.
 

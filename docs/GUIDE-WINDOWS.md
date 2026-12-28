@@ -1,5 +1,17 @@
 ## Windows
 
+From a development checkout, run `./build.ps1 -Install`. If `python` resolves
+to the Store alias or an older interpreter, set `$env:RUNNER_PYTHON` to the
+full path of an installed Python 3.10+ executable before building. The
+installer saves this choice without changing the system Python.
+
+The comparison build uses `runner2`, `runner2-cli.exe`, `runner2log.cmd`
+and `.runner2`. Use the corresponding prefixed tools in the examples below.
+After restarting your client, ask it to call `runner2_start` with
+`cmd: "echo ready"`. OpenCode 2.3.2 on Windows can report an empty
+`mcp list` even when the tools work. Check the actual call and the
+`mcp.servers.runner2` entry in `opencode.json`.
+
 - Runner tries Git Bash, PowerShell 7, Windows PowerShell, then cmd. Use normal Windows paths for `cwd`, e.g. `C:/src/app`. Quote spaces. Run PowerShell scripts with `pwsh -File Tools/build.ps1` or `powershell -NoProfile -File Tools/build.ps1`. Use `cmd //c "dir /b"` from Git Bash. `RUNNER_SHELL` can select pwsh, powershell or cmd. The gate still parses Bash syntax.
 - Use Git Bash for agent turns. Their prompt redirection and renderer pipelines use Bash syntax. Setting `RUNNER_SHELL` affects agent turns too.
 - Check `shell`, `shellPath` and `detach` in metadata. Modes `free`, `breakaway` and `wmi` survive disconnect. In `job-bound` mode the session can end the run. Launch from an independent terminal for persistence. Explicit kill and restart use a Job Object or process-tree termination.

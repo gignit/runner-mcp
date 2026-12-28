@@ -309,9 +309,9 @@ suite at `893dde9`. The two repositories retain independent histories.
 
 ### Verification status and boundaries
 
-- [ ] Verify user PATH, both CLI names, shells, temporary-file cleanup,
-  process trees, breakaway and WMI on native Windows. Keep Git Bash for
-  agent turns until that check.
+- [x] Verify user PATH, both CLI names, shells, temporary-file cleanup,
+  process trees, breakaway and WMI on native Windows x64. See 1.1.8 below.
+  Agent turns still use Git Bash by default.
 - [x] Compare both registrations in the operator's restarted MCP client.
   See the live checks below.
 - [ ] If supporting downgrades, repair the old installer's JavaScript-only
@@ -525,3 +525,33 @@ interior matches. The limit applies to preview text, not entire responses.
 - All six archive checksums verified. Both PowerShell scripts parsed.
   Windows builds still need a native host for PATH, Job Object behavior,
   shell handling and cleanup. No release was published.
+
+## 1.1.8 native Windows x64 validation
+
+Tested the comparison build as `runner2` on Windows 10 x64 with Python
+3.12.11, Go 1.27 and Git Bash. The existing Windows `runner` was a local
+0.2.0 build. Its independent SSH host routing and PowerShell-first changes
+are outside the Mac 0.1.0 baseline and remain a separate review.
+
+- [x] `build.ps1 -Install` installed both comparison CLIs on the user PATH.
+  Both MCPs returned the same marker from the same project, under separate
+  history roots. Git excluded both directories.
+- [x] 120 Python tests passed and 19 skipped. The Windows Job Object test
+  killed a surviving child after the shell exited. All 33 Go tests passed
+  against the installed core, including local and cross-project TUI actions.
+  Go vet passed. Four shells ran commands and cleaned up temporary projects.
+- [x] Both breakaway and WMI runs finished after a kill-on-close host exited.
+  A live service restarted with a new PID under the same ID, became ready
+  again and stopped on explicit request.
+- [x] Codex on Windows used Runner2 to run the Go suite in a different
+  project. Status reported the correct cwd, remote flag and 33 passes.
+  The cross-project test previously hung when Git inherited the worker
+  input pipe. It passed after isolating Git stdin.
+- [x] Codex, OpenCode and Claude each recalled a unique word across two
+  blocking turns with stable run and backend session IDs. OpenCode 2.3.2
+  also called the installed MCP directly. Codex model discovery succeeded
+  under code page 1252 with explicit UTF-8 decoding.
+- [x] macOS `make check` passed with 137 Python passes and two skips,
+  Go tests, vet and shell syntax checks. `make install` kept `runner2`.
+- [ ] Windows ARM64 was built only. Copilot was absent on this Windows
+  host. Linux results above apply to 1.1.7. No release was published.
