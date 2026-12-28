@@ -555,3 +555,30 @@ are outside the Mac 0.1.0 baseline and remain a separate review.
   Go tests, vet and shell syntax checks. `make install` kept `runner2`.
 - [ ] Windows ARM64 was built only. Copilot was absent on this Windows
   host. Linux results above apply to 1.1.7. No release was published.
+
+### Reaper 0.2.0 review and Runner 1.3.0
+
+Reaper's December changes were local descendants of 61f7a55. The Linux
+checkout on gignit-dev still had 61f7a55. NXGen started from the GitHub
+clone at cbf3e3d. The original Windows branch was reviewed separately.
+
+- [x] 488d971 and a54abb1. Windows commands prefer PowerShell. Agent
+  pipelines require Git Bash even under a command shell override. The
+  installed Windows Codex backend completed two turns under this override.
+- [x] dc611f2. Configure optional SSH hosts and shell defaults in the
+  [user settings](README.md#settings-and-ssh-hosts). The NXGen MCP spelling
+  is `remoteHost`. The CLI uses `--remote-host`. A remote directory is
+  interpreted only on the selected host. The originating TUI keeps the job.
+- [x] Live checks covered a Bash host and Windows cmd, PowerShell and pwsh.
+  Verified a missing directory stops execution, native exit 37 propagates
+  and Windows PowerShell returns Unicode. Confirmed a remote process was
+  replaced once on restart and removed on stop. Each of Codex, Claude
+  and OpenCode resumed its own backend ID over SSH and recalled turn one.
+- [x] Reaper's uncommitted OpenCode 2 registration and Codex UTF-8 catalog
+  fixes were already present. NXGen uses Python 3.10+ and its own version
+  file, so the Python 3.7 workaround and Node version change do not apply.
+
+SSH remains disabled by default. Native session adoption, model discovery
+and Copilot are local. Tests used temporary host settings and fresh stdio
+clients. A broken SSH transport can leave a service requiring inspection on
+the target. No production cutover or release was performed.
