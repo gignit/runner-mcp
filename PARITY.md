@@ -393,3 +393,54 @@ model tokens.
 Both found an interior match in the long event. NXGen shortened the
 preview. A reader who needs omitted text must search for it or open
 the log.
+
+## 1.1.6 configured test suites on macOS
+
+The original release (`7c9b1bb`) defines a common summary for pytest and
+Go. The agent should see what failed without reading every test or
+running the command again. The earlier single-test checks missed failures
+in real pytest output. The following checks used both installed MCPs,
+then verified the NXGen changes in `fdbc395` through `runner2`.
+
+### FastAPI
+
+Used FastAPI `08b09e52`, its pytest configuration and pytest 8.4.2.
+The selection covered path, query, security and router tests. A disposable
+copy with two changed expectations produced four assertion failures,
+including three parameter IDs with spaces. The collection errors came
+from running before the optional test dependency `inline_snapshot` was
+available. The dependency was added to the comparison environment.
+
+| Check | Original 0.1.0 | NXGen 1.1.5 | NXGen 1.1.6 |
+| --- | --- | --- | --- |
+| Verbose green, 41 files | 248 passes | Correct total of 257, only 248 pass events | 257 passes and 257 pass events |
+| Default and quiet green | 257 passes | 257 passes | Same summary format |
+| Verbose red, 110 passed and 4 failed | Named 1 and reported 1 failure | Counted 4 but named 1 | Named all 4 with assertions and 2 file links |
+| Quiet red, 86 lines | Missed automatic detection, rejected forced pytest | Missed automatic detection, forced mode named 1 | Both modes named all 4 |
+| Two files failed during collection | Generic session failure | Generic session failure | Both filenames, exceptions and separate traceback links |
+
+After installation, status on the existing run IDs recovered the missing
+information. Each suggested section call returned the expected details.
+New verbose and quiet failure runs confirmed the results. On a new green
+run, replaying status from zero cost 1,195 characters across MCP text
+blocks by default and 158,437 with verbose output. The default hid 257
+passing tests and 123 section events. Verbose replay exposed all 380.
+
+Use pytest `-v` for per-file coverage. Default and quiet modes can report
+only session totals and named failures. For a long quiet suite without
+distinctive output in the first 60 lines, set `parser:"pytest"` at start.
+
+### Go
+
+Both installations reported 33 passes for the verbose Runner TUI suite
+and `packages_ok` without verbose output. A separate five-package Go
+standard library run from the TUI module produced 228 passes and one
+failure. Both named `net/url.TestParseRequestURI`, inlined three
+diagnostics from `url_test.go:790` and linked to the correct section.
+The TUI module declares Go 1.25. The installed Go 1.27.4 toolchain uses
+the earlier URL behavior for that module. With `GODEBUG=urlstrictcolons=1`
+on the comparison command, all 229 passed on both installations.
+
+NXGen `make check` passed with 134 Python tests including two skips,
+the TUI suite, shell syntax checks and Go vet. This comparison did not
+exercise native Windows.
