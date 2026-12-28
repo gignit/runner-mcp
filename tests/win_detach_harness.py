@@ -71,7 +71,7 @@ out = subprocess.run(
         "--cmd",
         cmd,
         "--no-blocking",
-        "--no-scrub",
+        "--bypass-sanity-filter",
         "--name",
         f"detach-{mode}",
     ],

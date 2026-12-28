@@ -97,6 +97,9 @@ class StdioTests(unittest.TestCase):
         tools = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list")["tools"]}
         self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
         self.assertIn("pytest", tools[PREFIX + "_start"]["properties"]["parser"]["enum"])
+        fields = tools[PREFIX + "_start"]["properties"]
+        self.assertIs(fields["bypassSanityFilter"]["default"], False)
+        self.assertNotIn("noScrub", fields)
         self.assertIn("Runner", self.rpc("resources/read", uri=PREFIX + "://guide")["contents"][0]["text"])
         helpers = self.call("runner_helpers")
         self.assertEqual(helpers["guide"], str(ROOT / "docs/GUIDE.md"))
@@ -133,7 +136,7 @@ class StdioTests(unittest.TestCase):
         data = self.call(
             "runner_start",
             cmd=self.script("import sys; print('hello 🌵'); print('oops', file=sys.stderr); sys.exit(2)"),
-            noScrub=True,
+            bypassSanityFilter=True,
         )
         self.assertEqual(data["exitCode"], 2)
         self.assertIn("🌵", str(data["stdout"]))
@@ -141,32 +144,34 @@ class StdioTests(unittest.TestCase):
         self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
         self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
 
-    @unittest.skipIf(os.name == "nt", "POSIX command syntax")
-    def test_gate_protects_exit_status_and_offers_usable_cwd(self):
-        key = "optionA_splitIntoSeparateRunnerStarts"
-        for cmd in (
-            "false | command tail -1", "false | env FOO=1 tail -1",
-            "false |& tail -1", "bash -c 'false |& tee build.log'",
-            "env bash -lc 'false | tail -1'", "sh -c 'false; echo done'",
-            "printf start && false | tail -1", "export X=1 && printenv X",
-            "cd missing && pwd", "cd worker || pwd", "false && true || echo failed",
-        ):
-            with self.subTest(cmd=cmd):
-                refused = self.call("runner_start", cmd=cmd, allow_error=True)
-                self.assertEqual(refused["yourCommand"], cmd)
-                self.assertNotIn(key, refused)
-                self.assertIn(PREFIX + "_helpers", refused["optionB_scriptWorkflow"]["helpersTool"])
-        self.assertEqual(self.call("runner_list"), [])
+    def test_sanity_filter_rejects_before_launch_and_honors_bypass(self):
         worker = self.root / "my worker"
         worker.mkdir()
-        gate = self.call("runner_start", cmd="cd 'my worker' && pwd", allow_error=True)
-        call, = gate[key]["calls"]
-        self.assertEqual(call["cwd"], str(worker))
-        self.assertIn(str(worker), str(self.call(**call)["stdout"]))
-        cmd = "false\nprintf done"
-        gate = self.call("runner_start", cmd=cmd, allow_error=True)
-        self.assertEqual([self.call(**step)["exitCode"] for step in gate[key]["calls"]], [1, 0])
-        self.assertEqual(self.call("runner_start", cmd=cmd, noScrub=True)["exitCode"], 0)
+        for cmd in (
+            "false | command tail -1", "false | env FOO=1 tail -1",
+            'bash -c "echo ok"', 'python -c "print(1)"', "echo ok | consumer",
+            "printf start && false | tail -1", "export X=1 && printenv X",
+            "cd missing && pwd", "cd worker || pwd", "false && true || echo failed",
+            "echo hidden > marker", "echo first\necho second",
+        ):
+            with self.subTest(cmd=cmd):
+                refused = self.call("runner_start", cmd=cmd, cwd=str(worker), allow_error=True)
+                self.assertIs(refused["executed"], False)
+                self.assertTrue(refused["violations"])
+                self.assertNotIn("runId", refused)
+                self.assertEqual(Path(refused["scriptsDir"]), self.root / RUN_DIR / "scripts")
+                self.assertIn(PREFIX + "_helpers", refused["guidance"])
+        self.assertFalse((worker / "marker").exists())
+        self.assertEqual(self.call("runner_list"), [])
+        cmd = "echo saved > marker"
+        refused = self.call("runner_start", cmd=cmd, bypassSanityFilter=False, allow_error=True)
+        self.assertFalse(refused["executed"])
+        run = self.call("runner_start", cmd=cmd, cwd=str(worker), bypassSanityFilter=True)
+        self.assertEqual(run["exitCode"], 0)
+        self.assertEqual((worker / "marker").read_text().strip(), "saved")
+        meta = self.call("runner_status", runId=run["runId"], verbose=True)["meta"]
+        self.assertEqual(meta["cmd"], cmd)
+        self.assertTrue(meta["bypassSanityFilter"])
 
     def test_parallel_names_and_restarts(self):
         for i in range(4):
@@ -404,7 +409,7 @@ server.serve_forever()
         self.assertEqual(verify("backend"), back)
 
     def test_detach_restart_kill_and_purge(self):
-        data = self.call("runner_start", cmd=self.service(), noScrub=True, blocking=False)
+        data = self.call("runner_start", cmd=self.service(), bypassSanityFilter=True, blocking=False)
         rid = data["runId"]
         self.jobs.add(rid)
         self.close()
@@ -545,7 +550,7 @@ print(proc.pid)
 
     @unittest.skipIf(os.name == "nt", "POSIX process groups")
     def test_explicit_kill_when_shell_exits_first(self):
-        data = self.call("runner_start", cmd="sleep 12 & echo $!", noScrub=True, blocking=False)
+        data = self.call("runner_start", cmd="sleep 12 & echo $!", bypassSanityFilter=True, blocking=False)
         rid = data["runId"]
         self.jobs.add(rid)
         self.call("runner_wait_for", runId=rid, pattern="[0-9]+")
@@ -624,7 +629,7 @@ else:
         data = self.call(
             "runner_start",
             cmd="for i in {1..200}; do seq 1 5000; sleep .02; done; sleep 6",
-            noScrub=True,
+            bypassSanityFilter=True,
             blocking=False,
         )
         rid = data["runId"]

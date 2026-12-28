@@ -108,6 +108,9 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		return args, "wait-for finished.", nil
 	case "start":
 		args := []string{"start", "--cmd=" + values["cmd"], "--cwd", scopeDir, "--pretty"}
+		if values["bypassSanityFilter"] == "true" {
+			args = append(args, "--bypass-sanity-filter")
+		}
 		if values["blocking"] == "true" {
 			args = append(args, "--blocking")
 		} else {

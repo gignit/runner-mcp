@@ -20,6 +20,7 @@ from .settings import (
     FILE_STDERR,
     FILE_STDOUT,
     IS_WINDOWS,
+    POSIX_SHELL,
     _win,
 )
 from .storage import (
@@ -174,7 +175,7 @@ def _supervise_posix(rdir: Path) -> int:
         stderr=err_slave,
         env=env,
         cwd=cwd or None,
-        executable="/bin/bash",
+        executable=POSIX_SHELL,
         close_fds=True,
     )
     # The slave ends belong to the child now; close ours so the masters see
@@ -328,7 +329,10 @@ def _supervise_windows(rdir: Path) -> int:
     job = _win.create_own_job(job_name)
     meta = _read_json(meta_path) or {}
     # Agent commands use the same shell as other runs for prompt redirection and renderer pipes.
-    kind, exe = _win.resolve_shell()
+    if meta.get("shellPath"):
+        kind, exe = meta["shell"], meta["shellPath"]
+    else:
+        kind, exe = _win.resolve_shell()
     argv = _win.shell_argv(kind, exe, spec["cmd"])
     meta["supervisorPid"] = os.getpid()
     meta["jobName"] = job_name if job else None

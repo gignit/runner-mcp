@@ -11,6 +11,18 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+func TestStartSanityFilterOptOut(t *testing.T) {
+	for _, bypass := range []string{"", "false", "true"} {
+		command := "echo ok | consumer"
+		values := map[string]string{"cmd": command, "bypassSanityFilter": bypass}
+		args, _, err := buildActionArgs("/tmp/project", appAction{Command: "start"}, nil, values)
+		if err != nil || args[1] != "--cmd="+command ||
+			strings.Contains(strings.Join(args, " "), "--bypass-sanity-filter") != (bypass == "true") {
+			t.Fatalf("start bypass=%q args=%q err=%v", bypass, args, err)
+		}
+	}
+}
+
 func TestSortJobsOldestFirst(t *testing.T) {
 	jobs := []runSummary{
 		{RunID: "newest", StartedAt: 300},

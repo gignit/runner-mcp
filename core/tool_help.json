@@ -2,7 +2,7 @@
   "runner_guide": ["Optional reference for workflows, storage, test summaries and session recovery.", {}],
   "runner_helpers": ["Get runnerlog paths and snippets for instrumenting scripts with sections, events and metrics.", {}],
   "runner_start": [
-    "Prefer for builds, tests, scripts and services. Run the producer directly, then runner_grep. Local filter pipes and chains are gated, never rewritten. Put complex inline logic in .runner/scripts/ with runner_helpers. Jobs survive cancelled waits and disconnects except on job-bound Windows hosts. Lost the ID? Check runner_list before retrying. Poll runner_status if stillRunning. List services first, reuse with runner_restart. For new services use blocking:false, then runner_wait_for and runner_status.",
+    "Run one command directly. Runner captures output and exit codes. Avoid pipes, redirects, chains and inline code. Use runner_grep for output. Write reusable scripts with CLI options or temporary ones in .runner/scripts/. See runner_helpers. Jobs survive cancelled waits and disconnects except on job-bound Windows hosts. Lost the ID? Check runner_list before retrying. Poll runner_status if stillRunning. List services first, reuse with runner_restart. For new services use blocking:false, then runner_wait_for and runner_status.",
     {
       "cmd": "Shell command, including quoted SSH commands.",
       "cwd": "Execution directory. Cross-project runs appear in both projects. Resolve output paths against returned cwd.",
@@ -10,7 +10,7 @@
       "description": "Intent shown in list and status.",
       "blocking": "Default true. False returns immediately.",
       "parser": "Auto-detect Go tests and pytest by default. Force pytest for long quiet runs.",
-      "noScrub": "Bypass the gate and execute verbatim."
+      "bypassSanityFilter": "Default false. Skip checks only for intentional shell composition that may hide output or exit codes."
     }
   ],
   "runner_restart": ["Relaunch a command under the same runId, replacing its logs. Use for services to avoid duplicates. Continue conversations with the agent tool.", {}],

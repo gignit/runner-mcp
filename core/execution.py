@@ -8,11 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .commands import (
-    _build_command_gate,
-    _derive_name,
-    analyze_command,
-)
+from .commands import _derive_name
+from .sanity import sanity_filter
 from .lifecycle import run_alive, stop_process
 from .polling import _block_until_terminal
 from .settings import (
@@ -22,6 +19,8 @@ from .settings import (
     FILE_STDOUT,
     FILE_TRACKER,
     IS_WINDOWS,
+    POSIX_SHELL,
+    _win,
 )
 from .storage import (
     _atomic_write_json,
@@ -53,29 +52,16 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(json.dumps({"error": "cmd required"}), file=sys.stderr)
         return 2
 
-    # Gate (do NOT rewrite) commands that pipe into filter/pager tools.
-    #
-    # Why gate instead of silently rewriting: mutating the agent's command
-    # and then EXECUTING the mutation is unsafe -- a mis-parse could turn a
-    # benign-looking command into a destructive one the agent never wrote
-    # and cannot see. So when trailing filter pipes are detected we run
-    # NOTHING and return a positive, instructional message telling the agent
-    # how to re-issue the command correctly (and pointing at runner_helpers
-    # for multi-step work). Pass noScrub:true to bypass and run verbatim.
     cwd = Path(args.cwd or ".").resolve()
     check_cwd(cwd)
-    raw_cmd = args.cmd
-    if not getattr(args, "no_scrub", False):
-        analysis = analyze_command(raw_cmd)
-        if analysis["shouldGate"]:
-            print(
-                json.dumps(
-                    _build_command_gate(raw_cmd, analysis, cwd),
-                    indent=2 if getattr(args, "pretty", False) else None,
-                )
-            )
+    cmd_to_run = args.cmd
+    kind, shell = _win.resolve_shell() if IS_WINDOWS else ("bash", POSIX_SHELL)
+    if not args.bypass_sanity_filter:
+        rejection = sanity_filter(cmd_to_run, shell, cwd)
+        if rejection:
+            print(json.dumps(rejection, indent=2 if args.pretty else None))
             return 2
-    cmd_to_run = raw_cmd
+
     origin = find_run_root()
     run_root = find_run_root(cwd)
     run_id = gen_run_id()
@@ -114,6 +100,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         # flag for every call.
         "blockingMode": bool(getattr(args, "blocking", False)),
     }
+    if IS_WINDOWS:
+        # Even a WMI-launched supervisor must use the executable checked above.
+        meta.update(shell=kind, shellPath=shell)
+    if args.bypass_sanity_filter:
+        meta["bypassSanityFilter"] = True
     with run_lock(rdir):
         publish_run(rdir, meta, origin)
 
@@ -212,6 +203,8 @@ def cmd_restart(args: argparse.Namespace) -> int:
             "previousExitCode": meta.get("exitCode"),
             "previousResult": meta.get("result"),
         }
+        if meta.get("bypassSanityFilter"):
+            new_meta["bypassSanityFilter"] = True
         if "originRunnerDir" in meta:
             new_meta["originRunnerDir"] = meta["originRunnerDir"]
         _atomic_write_json(rdir / FILE_META, new_meta)

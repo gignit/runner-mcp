@@ -60,6 +60,7 @@ func buildActions() []appAction {
 				textField("name", "Name", false, "optional run name"),
 				textField("description", "Description", false, "optional description"),
 				enumField("blocking", "Blocking", false, "false", "false", "true"),
+				enumField("bypassSanityFilter", "Bypass sanity filter", false, "false", "false", "true"),
 			},
 		},
 		{

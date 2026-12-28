@@ -50,9 +50,9 @@ def command_tree():
         help="output parser: auto (default), none (markers only), or a specific adapter name",
     )
     p.add_argument(
-        "--no-scrub",
+        "--bypass-sanity-filter",
         action="store_true",
-        help="bypass the command gate and execute the supplied command verbatim",
+        help="skip sanity checks for intentional shell composition",
     )
     p.add_argument("--pretty", action="store_true", help="pretty-print JSON (used in blocking response)")
     p.set_defaults(func=cmd_start)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .identity import PREFIX
 
+POSIX_SHELL = "/bin/bash"
 IS_WINDOWS = os.name == "nt"
 if IS_WINDOWS:
     from . import runner_win as _win

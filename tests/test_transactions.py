@@ -16,7 +16,6 @@ from unittest.mock import patch
 from core import (
     capture,
     cli,
-    commands,
     execution,
     lifecycle,
     logs,
@@ -76,16 +75,6 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(record["result"], "failed")
                 self.assertEqual(record["fatalMsg"], str(error))
 
-    def test_gate_leaves_ordinary_arguments_and_remote_commands_alone(self):
-        for cmd in (
-            "ssh host 'cd project && make | tail'", "python3 -c 'a = 1\nprint(a)'",
-            "printf 'one\ntwo | tail'", "printf foo | python3 consume.py",
-            "printf foo \\\n bar", "bash build.sh", "echo a\\|tail", "echo ok\n",
-            "ssh host 'make |& tail -1'", "printf 'example |& tail'",
-        ):
-            with self.subTest(cmd=cmd):
-                self.assertFalse(commands.analyze_command(cmd)["shouldGate"])
-
     def test_pipe_capture_partial_write_and_failure(self):
         class ShortWriter(io.BytesIO):
             def write(self, data):
@@ -119,9 +108,6 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.command("status", "--run-id", self.rid)["delta"]["cursor"], 0)
         self.command("purge")
         self.assertTrue(bad.is_dir())
-
-    def test_gate_does_not_escape_single_quote_in_literal(self):
-        self.assertTrue(commands.analyze_command(r"printf '%s' '\' && echo ok")["shouldGate"])
 
     def test_warning_and_streaming_grep_use_absolute_lines(self):
         log = self.path / "stdout.log"

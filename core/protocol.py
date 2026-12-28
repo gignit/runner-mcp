@@ -24,6 +24,8 @@ def describe(name):
         key = first + "".join(word.capitalize() for word in tail)
         kind = "boolean" if action.nargs == 0 else "integer" if action.type is int else "string"
         field = {"type": kind}
+        if key == "bypassSanityFilter":
+            field["default"] = action.default
         if key in hints:
             field["description"] = hints[key]
         if action.choices:
