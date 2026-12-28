@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .identity import AGENT, PREFIX
 from .lifecycle import stop_process
 from .logs import _count_lines
 from .polling import _block_until_terminal
@@ -158,8 +159,8 @@ def _resolve_session_adoption(
         "detail": detail or None,
         "hint": (
             "runner runIds come from a previous "
-            "research_and_code_assistant_agent response (see "
-            "runner_list). For an external session, use its full ID "
+            f"{AGENT} response (see "
+            f"{PREFIX}_list). For an external session, use its full ID "
             "and check that its local transcript is available."
         ),
     }
@@ -259,7 +260,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
                 json.dumps(
                     {
                         "error": f"run {raw_run_id} is not a sub-agent run "
-                        f"(meta.agentRuntime is not set); use runner_status to "
+                        f"(meta.agentRuntime is not set); use {PREFIX}_status to "
                         f"poll regular runs.",
                     }
                 ),
@@ -571,7 +572,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         start_payload["stillRunning"] = True
         start_payload["followUp"] = (
             f"Sub-agent dispatched in background. Call "
-            f"research_and_code_assistant_agent with just runId="
+            f"{AGENT} with just runId="
             f"{run_id!r} (no ask) to poll for the response when ready."
         )
         print(json.dumps(start_payload, indent=2 if getattr(args, "pretty", False) else None))

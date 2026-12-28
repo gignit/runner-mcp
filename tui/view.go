@@ -9,7 +9,7 @@ import (
 
 func (m model) View() string {
 	if m.width == 0 || m.height == 0 {
-		return "Loading runner-mcp…"
+		return "Loading " + prefix + "-mcp…"
 	}
 
 	header := m.renderHeader()
@@ -35,7 +35,7 @@ func (m model) renderHeader() string {
 		}
 	}
 
-	title := titleStyle.Render("runner-mcp")
+	title := titleStyle.Render(prefix + "-mcp")
 	scope := mutedStyle.Render(trimMiddle(m.scopeDir, max(24, m.width-46)))
 	autoLabel := "auto:on"
 	autoStyle := chipStyle

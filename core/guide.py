@@ -10,6 +10,7 @@ from typing import Any
 
 from lib import runnerlog
 
+from .identity import PREFIX, guidance
 from .settings import IS_WINDOWS
 
 
@@ -35,7 +36,7 @@ def cmd_guide(args: argparse.Namespace) -> int:
             pass
     # Print the markdown directly. The MCP server wraps it in tool-text.
     sys.stdout.reconfigure(encoding="utf-8")
-    print(content)
+    print(guidance(content))
     return 0
 
 
@@ -66,10 +67,10 @@ def cmd_helpers(args: argparse.Namespace) -> int:
             "snippet": _PYTHON_SNIPPET.replace("@LIB_DIR@", repr(str(lib))),
         },
         "cli": {
-            "command": "runnerlog",
+            "command": PREFIX + "log",
             "absolutePath": str(lib / "runnerlog"),
-            "snippet": _CLI_SNIPPET,
-            "note": "On PATH after `make install` (symlinked to ~/.local/bin/runnerlog).",
+            "snippet": _CLI_SNIPPET.replace("runnerlog", PREFIX + "log"),
+            "note": f"On PATH at ~/.local/bin/{PREFIX}log.",
         },
         "guide": str(install_root / "docs" / "GUIDE.md"),
     }
@@ -77,11 +78,11 @@ def cmd_helpers(args: argparse.Namespace) -> int:
         # Git Bash sources the same runnerlog.sh; PowerShell and cmd scripts
         # call runnerlog.cmd (on PATH after install.ps1).
         response["cli"]["absolutePath"] = str(lib / "runnerlog.cmd")
-        response["cli"]["note"] = "On PATH after install.ps1 (runnerlog.cmd in ~/.local/bin)."
+        response["cli"]["note"] = f"On PATH after install.ps1 ({PREFIX}log.cmd in ~/.local/bin)."
         response["powershell"] = {
-            "command": "runnerlog",
+            "command": PREFIX + "log",
             "absolutePath": str(lib / "runnerlog.cmd"),
-            "snippet": _POWERSHELL_SNIPPET,
+            "snippet": guidance(_POWERSHELL_SNIPPET).replace("runnerlog", PREFIX + "log"),
         }
         response["windowsGuide"] = str(install_root / "docs" / "GUIDE-WINDOWS.md")
     print(json.dumps(response, indent=2 if args.pretty else None))

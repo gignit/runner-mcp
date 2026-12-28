@@ -31,6 +31,39 @@ make install
 On Windows, use `.\build.ps1 -Install`. Use Git Bash for agent sessions.
 See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
+### Side-by-side development install
+
+This checkout's [INSTALL_PREFIX](INSTALL_PREFIX) contains `runner2`.
+`make install` and `build.ps1 -Install` read it and save the name with
+the installed payload. Published installers and uninstalled source tests
+default to `runner`. For standalone installers pass `RUNNER_MCP_PREFIX`
+or use `-Prefix` in PowerShell. Use a lowercase letter followed by up to
+19 lowercase letters or digits.
+
+| Surface | Original | NXGen comparison |
+|---|---|---|
+| MCP server and example tool | `runner`, `runner_start` | `runner2`, `runner2_start` |
+| Agent tool | `research_and_code_assistant_agent` | `runner2_research_and_code_assistant_agent` |
+| Terminal and event CLI | `runner-cli`, `runnerlog` | `runner2-cli`, `runner2log` |
+| Git project | `.runner/` | `.runner2/` |
+| Data directory | `runner-mcp` | `runner2-mcp` |
+| Guide | `runner://guide` | `runner2://guide` |
+
+NXGen also isolates its index and non-Git runs under the corresponding
+XDG state directory. Each install adds its own project folder to Git's
+local exclude file on use. The Bash function names, Python module and
+`::run::` event format stay the same. Get paths from `runner2_helpers`.
+Use the matching tool names in the examples below.
+
+To remove only the comparison install, preview with
+`RUNNER_MCP_PREFIX=runner2 sh install.sh --uninstall` and add `--yes`
+to confirm. On Windows use `.\install.ps1 -Prefix runner2 -Uninstall`
+and add `-Yes`. After comparison, change `INSTALL_PREFIX` to `runner`
+and reinstall to replace the original. Changing the prefix does not
+move existing jobs. Restart the client after changing registrations.
+
+### Standard installation
+
 The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
 `~/.local/share/runner-mcp`) and the CLIs in `~/.local/bin`. It checks PATH
 before registering with OpenCode, Claude Code, Codex, GitHub Copilot and

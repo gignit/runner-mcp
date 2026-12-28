@@ -10,6 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.identity import PREFIX
+
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = str(ROOT / "core/server.py")
 PREVIOUS = str(ROOT / "mcp/dist/index.js")
@@ -42,7 +45,7 @@ def registered_script(text):
     """Only consider direct launch targets, never arbitrary script options."""
     for line in text.splitlines():
         key, _, value = line.strip().partition(":")
-        if key.lower() not in ("args", "command", "runner"):
+        if key.lower() not in ("args", "command", PREFIX):
             continue
         try:
             argv = [arg.strip("\"'") for arg in shlex.split(value, posix=False)]
@@ -78,7 +81,7 @@ def missing_interpreter(current, entry):
             key, _, value = line.strip().partition(":")
             if key.lower() == "env" and value.strip() not in ("", "-"):
                 return False
-            if key.lower() in ("command", "runner"):
+            if key.lower() in ("command", PREFIX):
                 command = value.strip().removesuffix(" " + ENTRY).strip("\"'")
     if not isinstance(command, str):
         return False
@@ -90,7 +93,7 @@ def missing_interpreter(current, entry):
 
 def clean_claude_projects(data, run, remove):
     for directory, project in (data.get("projects") or {}).items():
-        entry = (project.get("mcpServers") or {}).get("runner")
+        entry = (project.get("mcpServers") or {}).get(PREFIX)
         if not entry or not Path(directory).is_dir():
             continue
         args = entry.get("args") or []
@@ -102,7 +105,7 @@ def clean_claude_projects(data, run, remove):
             and not set(entry).difference({"type", "command", "args", "env"})
         )
         if duplicate or (not remove and missing_script(script)):
-            run("remove", "runner", "-s", "local", cwd=directory)
+            run("remove", PREFIX, "-s", "local", cwd=directory)
 
 
 def edit_config(path, key, remove, *, opencode=False):
@@ -110,7 +113,7 @@ def edit_config(path, key, remove, *, opencode=False):
         path = path.resolve()
     config = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     servers = config.setdefault(key, {})
-    entry = servers.get("runner", {})
+    entry = servers.get(PREFIX, {})
     if entry:
         argv = entry.get("command", []) if opencode else entry.get("args", [])
         script = argv[-1] if isinstance(argv, list) and argv else ""
@@ -120,7 +123,7 @@ def edit_config(path, key, remove, *, opencode=False):
     if remove:
         if not entry:
             return
-        del servers["runner"]
+        del servers[PREFIX]
     else:
         updated = dict(entry)
         if opencode:
@@ -131,7 +134,7 @@ def edit_config(path, key, remove, *, opencode=False):
             updated.update(type="stdio", command=PYTHON, args=[ENTRY])
         if entry == updated:
             return
-        servers["runner"] = updated
+        servers[PREFIX] = updated
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
         json.dump(config, f, ensure_ascii=False, indent=2)
@@ -158,16 +161,16 @@ def register_cli(name, exe, remove):
             else HOME / ".claude.json"
         )
         data = json.loads(config.read_text(encoding="utf-8-sig")) if config.exists() else {}
-        entry = data.get("mcpServers", {}).get("runner")
+        entry = data.get("mcpServers", {}).get(PREFIX)
         current = (entry.get("args") or [""])[-1] if entry else ""
         if entry is not None and not current:
             return
     elif name == "grok":
         current = next(
-            (line for line in run("list").stdout.splitlines() if line.strip().startswith("runner:")), ""
+            (line for line in run("list").stdout.splitlines() if line.strip().startswith(PREFIX + ":")), ""
         )
     else:
-        status = run("get", "runner", check=False)
+        status = run("get", PREFIX, check=False)
         current = status.stdout if status.returncode == 0 else ""
     if current:
         script = current if name == "claude" else registered_script(current)
@@ -179,7 +182,7 @@ def register_cli(name, exe, remove):
         if script not in (PREVIOUS, ENTRY) and (remove or not missing_script(script)):
             print(f"{name}: preserved custom registration")
             return
-        run("remove", "runner", *scope)
+        run("remove", PREFIX, *scope)
     if remove:
         if name == "claude":
             clean_claude_projects(data, run, remove)
@@ -187,10 +190,10 @@ def register_cli(name, exe, remove):
 
     def add(command, script):
         if name == "grok":
-            run("add", "runner", "--command", command, "--args", script)
+            run("add", PREFIX, "--command", command, "--args", script)
         else:
             options = ["--timeout", "600000"] if name == "copilot" else scope
-            run("add", "runner", *options, "--", command, script)
+            run("add", PREFIX, *options, "--", command, script)
 
     try:
         add(PYTHON, ENTRY)

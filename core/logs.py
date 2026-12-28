@@ -4,6 +4,7 @@ from collections import deque
 from itertools import islice
 from pathlib import Path
 
+from .identity import PREFIX
 from .parsing import _read_log_line
 
 # Shared by both streams and any embedded search. Never applied to files on disk.
@@ -94,7 +95,7 @@ def log_preview(path: Path, stream: str) -> dict:
         )
         result[stream + "OmittedLines"] = omitted
         result[stream + "OmittedRange"] = {"fromLine": start, "toLine": end}
-        result[stream + "Hint"] = f"Search omitted lines with runner_grep and stream={stream}."
+        result[stream + "Hint"] = f"Search omitted lines with {PREFIX}_grep and stream={stream}."
     return result
 
 

@@ -8,6 +8,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from .identity import PREFIX
 from .logs import PREVIEW_CHARS, fit_preview
 from .parsing import _read_log_line
 from .settings import FILE_STDERR, FILE_STDOUT
@@ -76,7 +77,7 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
         for (obj, key), msg in zip(fields, messages):
             obj[key] = msg
         response["outputTruncated"] = True
-        response["outputHint"] = "Search omitted text with runner_grep or read the full logs at runRoot."
+        response["outputHint"] = f"Search omitted text with {PREFIX}_grep or read the full logs at runRoot."
         response["runRoot"] = str(rdir)
 
 

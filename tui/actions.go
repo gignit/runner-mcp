@@ -7,7 +7,7 @@ func buildActions() []appAction {
 			Command:        "grep",
 			PromptLabel:    "Regex",
 			Placeholder:    "panic|FAIL|ready",
-			Description:    "Search the selected run's stdout and stderr with runner_grep.",
+			Description:    "Search the selected run's stdout and stderr with " + prefix + "_grep.",
 			NeedsPrompt:    true,
 			NeedsSelection: true,
 			Fields: []fieldSpec{
@@ -25,7 +25,7 @@ func buildActions() []appAction {
 			Command:        "status",
 			PromptLabel:    "Optional grep",
 			Placeholder:    "leave blank for a plain status snapshot",
-			Description:    "Fetch a structured runner_status snapshot. Optional prompt becomes an embedded grep.",
+			Description:    "Fetch a structured " + prefix + "_status snapshot. Optional prompt becomes an embedded grep.",
 			NeedsSelection: true,
 			Fields: []fieldSpec{
 				textField("grep", "Grep", false, "optional regex"),

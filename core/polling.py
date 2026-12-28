@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .identity import PREFIX
 from .lifecycle import _run_is_terminal, _settle_agent_turn, synthesize_run_state
 from .logs import _count_lines
 from .parsing import build_sections, parse_events
@@ -53,7 +54,7 @@ def _next_poll_interval(elapsed_sec: float) -> float:
 def _replaced(rdir: Path) -> RuntimeError:
     return RuntimeError(
         "A restart or new turn replaced the run being polled. "
-        f"Call runner_status with runId {rdir.name} to inspect the current run."
+        f"Call {PREFIX}_status with runId {rdir.name} to inspect the current run."
     )
 
 

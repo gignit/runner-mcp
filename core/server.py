@@ -7,12 +7,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from core.identity import PREFIX
 from core.protocol import AGENT, CATALOG, arguments
 from core.settings import VERSION
 
-GUIDE = dict(uri="runner://guide", name="Runner usage guide", mimeType="text/markdown")
+GUIDE = dict(uri=f"{PREFIX}://guide", name="Runner usage guide", mimeType="text/markdown")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-REMIND = {"runner_start", "runner_status", "runner_wait_for", "runner_list", AGENT}
+REMIND = {AGENT, *(f"{PREFIX}_{op}" for op in ("start", "status", "wait_for", "list"))}
 
 
 async def execute(argv, cancel):
@@ -44,7 +45,7 @@ async def dispatch(method, params, cancel):
         version = params.get("protocolVersion")
         return dict(
             protocolVersion=version if version in VERSIONS else VERSIONS[0],
-            serverInfo=dict(name="runner", version=VERSION),
+            serverInfo=dict(name=PREFIX, version=VERSION),
             capabilities=dict(tools={}, resources={}),
         )
     if method == "ping":

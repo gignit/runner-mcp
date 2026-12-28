@@ -140,7 +140,7 @@ endef
 install: stage-host
 	$(checksums)
 	@echo "> Running install.sh against local dist (RUNNER_MCP_DIST=$(DIST_DIR))"
-	@RUNNER_MCP_DIST="$(DIST_DIR)" RUNNER_MCP_VERSION="$(VERSION)" sh "$(ROOT)/install.sh"
+	@RUNNER_MCP_PREFIX="$$(cat INSTALL_PREFIX)" RUNNER_MCP_DIST="$(DIST_DIR)" RUNNER_MCP_VERSION="$(VERSION)" sh "$(ROOT)/install.sh"
 
 # ---------------------------------------------------------------------------
 # Release (cross-compile everything + publish to GitHub)

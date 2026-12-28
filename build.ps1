@@ -92,5 +92,5 @@ Ok "Wrote dist\SHA256SUMS"
 
 if ($Install) {
     Step "Running install.ps1 against local dist"
-    & (Join-Path $Root "install.ps1") -Dist $DistDir -Version $Version
+    & (Join-Path $Root "install.ps1") -Dist $DistDir -Version $Version -Prefix (Get-Content -Raw (Join-Path $Root "INSTALL_PREFIX")).Trim()
 }

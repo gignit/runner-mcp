@@ -16,18 +16,16 @@
 # Each function shells out to the `runnerlog` CLI which centralizes JSON
 # serialization. No JSON construction in bash -- safe quoting always.
 
-# Locate the CLI. Prefer PATH (after `make install` symlinks it), fall
-# back to the source-tree location, then to the install dest.
+# Prefer the CLI shipped beside this helper when two versions coexist.
 _runnerlog_cli() {
     local cli
-    if command -v runnerlog >/dev/null 2>&1; then
-        echo "runnerlog"
-        return
-    fi
-    # Source-tree fallback
     cli="${BASH_SOURCE[0]%/*}/runnerlog"
     if [ -x "$cli" ]; then
         echo "$cli"
+        return
+    fi
+    if command -v runnerlog >/dev/null 2>&1; then
+        echo "runnerlog"
         return
     fi
     # Install dest fallback (XDG data dir; honors $XDG_DATA_HOME)

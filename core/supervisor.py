@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .identity import PREFIX
 from .capture import write_chunk
 from .lifecycle import process_stamp
 from .parsing import build_sections, parse_events
@@ -323,7 +324,7 @@ def _supervise_windows(rdir: Path) -> int:
     # The interpreter runner runs on, for runnerlog.sh and scripts (python3
     # on Windows is often the Store stub).
 
-    job_name = f"Local\\runner-mcp-{run_id}-{os.getpid()}"
+    job_name = f"Local\\{PREFIX}-mcp-{run_id}-{os.getpid()}"
     job = _win.create_own_job(job_name)
     meta = _read_json(meta_path) or {}
     # Agent commands use the same shell as other runs for prompt redirection and renderer pipes.

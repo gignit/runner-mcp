@@ -95,7 +95,7 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 			args = []string{"status", "--run-id", selected.RunID, "--cwd", scopeDir, "--wait", "--pretty"}
 		}
 		// A human inspection must not consume the MCP default reader's events.
-		args = append(args, "--agent", "runner-cli")
+		args = append(args, "--agent", prefix+"-cli")
 		if values["grep"] != "" {
 			args = append(args, "--grep="+values["grep"], "--grep-stream", valueOr(values, "grepStream", "both"))
 		}
@@ -241,6 +241,18 @@ func (r runnerClient) execJSON(args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// The installer gives the public executable its instance name. On Unix
+// the symlink resolves to the private payload. Windows copies the executable.
+var prefix = cliPrefix(os.Args[0])
+
+func cliPrefix(path string) string {
+	name := strings.TrimSuffix(filepath.Base(path), ".exe")
+	if head, ok := strings.CutSuffix(name, "-cli"); ok && head != "" {
+		return head
+	}
+	return "runner"
+}
+
 func findCorePath() (string, error) {
 	if env := os.Getenv("RUNNER_CORE"); env != "" {
 		if fileExists(env) {
@@ -251,6 +263,9 @@ func findCorePath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
 	}
 	exeDir := filepath.Dir(exe)
 	usr, _ := user.Current()
@@ -268,7 +283,7 @@ func findCorePath() (string, error) {
 		filepath.Clean(filepath.Join(exeDir, "..", "..", "core", "runner_core.py")),
 	}
 	if dataHome != "" {
-		candidates = append(candidates, filepath.Join(dataHome, "runner-mcp", "core", "runner_core.py"))
+		candidates = append(candidates, filepath.Join(dataHome, prefix+"-mcp", "core", "runner_core.py"))
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		candidates = append(candidates, filepath.Join(cwd, "core", "runner_core.py"))

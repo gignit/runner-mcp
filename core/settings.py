@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .identity import PREFIX
+
 IS_WINDOWS = os.name == "nt"
 if IS_WINDOWS:
     from . import runner_win as _win
@@ -20,10 +22,10 @@ def _agents_module():
 
 BLOCKING_WAIT_SEC = 540
 
-RUNNER_DIRNAME = ".runner"
+RUNNER_DIRNAME = "." + PREFIX
 
 STATE_HOME = (
-    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state").resolve() / "runner-mcp"
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state").resolve() / (PREFIX + "-mcp")
 )
 RUNNER_GLOBAL = STATE_HOME / "runs"
 RUNNER_INDEX_FILE = STATE_HOME / "runs.sqlite3"

@@ -97,7 +97,12 @@ data_home() {
   else printf '%s' "$HOME/.local/share"; fi
 }
 
-INSTALL_DIR="$(data_home)/$TOOL"
+PREFIX=${RUNNER_MCP_PREFIX-runner}
+case "$PREFIX" in
+  ''|[!a-z]*|*[!a-z0-9]*) die "invalid Runner prefix" ;;
+esac
+[ "${#PREFIX}" -le 20 ] || die "Runner prefix too long"
+INSTALL_DIR="$(data_home)/$PREFIX-mcp"
 BIN_DIR="$HOME/.local/bin"
 
 # --- Fetch + verify the payload ---------------------------------------------
@@ -139,6 +144,7 @@ fetch_payload() {
   trap 'rm -rf "$WORKDIR" "$staging"' EXIT
   tar -xzf "$WORKDIR/$tarball" -C "$staging" --strip-components=1
   [ -f "$staging/bin/runner-cli" ] || die "incomplete payload"
+  printf '%s\n' "$PREFIX" > "$staging/PREFIX"
   python3 -B "$staging/core/server.py" </dev/null || die "invalid server payload"
   python3 -c 'import sys;print(sys.executable)' > "$staging/python.path"
   # Only installations with this marker keep all mutable state outside the payload.
@@ -190,7 +196,7 @@ verify_checksum() {
 link_clis() {
   step "Linking CLIs into $BIN_DIR"
   mkdir -p "$BIN_DIR"
-  for spec in "runner-cli:bin/runner-cli" "runnerlog:lib/runnerlog"; do
+  for spec in "$PREFIX-cli:bin/runner-cli" "${PREFIX}log:lib/runnerlog"; do
     link="${spec%%:*}"
     target="$INSTALL_DIR/${spec#*:}"
     if [ -e "$target" ]; then
@@ -218,8 +224,8 @@ links_into_install() {
   [ -L "$1" ] || return 1
   tgt="$(readlink "$1" 2>/dev/null || true)"
   case "${1##*/}" in
-    runner-cli) [ "$tgt" = "$INSTALL_DIR/bin/runner-cli" ] ;;
-    runnerlog) [ "$tgt" = "$INSTALL_DIR/lib/runnerlog" ] ;;
+    "$PREFIX-cli") [ "$tgt" = "$INSTALL_DIR/bin/runner-cli" ] ;;
+    "${PREFIX}log") [ "$tgt" = "$INSTALL_DIR/lib/runnerlog" ] ;;
     *) return 1 ;;
   esac
 }
@@ -245,7 +251,7 @@ uninstall() {
   fi
 
   # 2. CLI symlinks (only if they point into our install dir)
-  for name in runner-cli runnerlog; do
+  for name in "$PREFIX-cli" "${PREFIX}log"; do
     link="$BIN_DIR/$name"
     if links_into_install "$link"; then
       if [ -n "$DO_REMOVE" ]; then rm -f "$link" && ok "removed symlink $link"
@@ -258,7 +264,7 @@ uninstall() {
   printf '\n'
   if [ -n "$DO_REMOVE" ]; then
     ok "$TOOL uninstalled."
-    info "Per-project .runner/ run data was left untouched."
+    info "Per-project .$PREFIX/ run data was left untouched."
   else
     warn "Dry run complete. Re-run with --yes to actually uninstall:"
     warn "    curl -fsSL <install.sh-url> | sh -s -- --uninstall --yes"
@@ -273,7 +279,7 @@ do_install() {
   detect_platform
   info "Platform: $PLATFORM"
   check_deps
-  for name in runner-cli runnerlog; do
+  for name in "$PREFIX-cli" "${PREFIX}log"; do
     path="$BIN_DIR/$name"
     if [ -e "$path" ] || [ -L "$path" ]; then
       links_into_install "$path" || die "$path belongs to another installation. Move it before installing Runner."
@@ -284,7 +290,7 @@ do_install() {
   register_agents
   printf '\n'
   ok "$TOOL v$RUNNER_MCP_VERSION installed to $INSTALL_DIR"
-  info "CLIs: $BIN_DIR/runner-cli, $BIN_DIR/runnerlog"
+  info "CLIs: $BIN_DIR/$PREFIX-cli, $BIN_DIR/${PREFIX}log"
   info "Restart your agent (opencode/claude/codex/copilot/grok/VS Code) to load the MCP server."
   printf '\n'
 }

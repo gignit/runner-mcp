@@ -6,13 +6,14 @@ from pathlib import Path
 from core.cli import command_tree
 from lib import agents
 
-AGENT = "research_and_code_assistant_agent"
-HELP = json.loads(Path(__file__).with_name("tool_help.json").read_text(encoding="utf-8"))
+from core.identity import AGENT, PREFIX, guidance
+
+HELP = json.loads(guidance(Path(__file__).with_name("tool_help.json").read_text(encoding="utf-8")))
 _, COMMANDS = command_tree()
 
 
 def describe(name):
-    command = "agent" if name == AGENT else name.removeprefix("runner_").replace("_", "-")
+    command = "agent" if name == AGENT else name.removeprefix(PREFIX + "_").replace("_", "-")
     description, hints = HELP[name]
     fields, options, required = {}, {}, []
     for action in COMMANDS[command]._actions:

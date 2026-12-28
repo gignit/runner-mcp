@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .identity import AGENT, PREFIX
 from .lifecycle import synthesize_run_state
 from .logs import _read_last_lines, _read_line_range
 from .parsing import _read_log_line, build_sections, parse_events
@@ -52,7 +53,7 @@ def cmd_section(args: argparse.Namespace) -> int:
                     "error": f"run {args.run_id} is a sub-agent conversation with no sections",
                     "hint": (
                         "Sub-agent runs use append-only stdout.log/stderr.log "
-                        "without runnerlog markers. Use runner_grep to search "
+                        f"without runnerlog markers. Use {PREFIX}_grep to search "
                         "the conversation -- it scopes to the current turn by "
                         "default, or pass --all-turns for the full history."
                     ),
@@ -277,7 +278,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         response["note"] = (
             "Pattern matched -- this does NOT mean the run finished or "
             "succeeded, only that the line appeared. For the authoritative "
-            "state/result/exitCode, call runner_status (wait=false). If you "
+            f"state/result/exitCode, call {PREFIX}_status (wait=false). If you "
             "were waiting for readiness, tighten the pattern to the true "
             "ready line, not an early banner."
         )
@@ -288,7 +289,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         response["stderrTail"] = _read_last_lines(rdir / FILE_STDERR, 10)
         response["followUp"] = (
             "Run exited before the pattern appeared. Likely crashed. "
-            "Inspect stderrTail above or call runner_grep for more context."
+            f"Inspect stderrTail above or call {PREFIX}_grep for more context."
         )
     else:
         # Sub-agent hint: tell the agent to use the dispatch tool for
@@ -298,10 +299,10 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
         if meta.get("agentRuntime"):
             response["followUp"] = (
                 f"Pattern not seen in {elapsed}s. For sub-agent runs, "
-                f"call research_and_code_assistant_agent with just runId "
+                f"call {AGENT} with just runId "
                 f"(no ask) to poll for the response -- it returns the "
                 f"finalReply directly once the turn completes. Or call "
-                f"runner_wait_for again to keep waiting for this pattern."
+                f"{PREFIX}_wait_for again to keep waiting for this pattern."
             )
         else:
             response["followUp"] = (
@@ -309,11 +310,11 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
                 f"(NOT killed by this wait). IMPORTANT: this timeout -- and any "
                 f"'aborted'/'interrupted' notice on a wait call -- is NOT "
                 f"authoritative about the run. runner NEVER kills the process "
-                f"on a wait; it is detached and keeps going. Call runner_status "
+                f"on a wait; it is detached and keeps going. Call {PREFIX}_status "
                 f"(wait=false) for the real state/result/exitCode: it may still "
                 f"be running, have finished successfully, or have failed -- "
-                f"verify, do not assume. Then runner_wait_for again to keep "
-                f"waiting, or runner_kill to actually stop it."
+                f"verify, do not assume. Then {PREFIX}_wait_for again to keep "
+                f"waiting, or {PREFIX}_kill to actually stop it."
             )
 
     if (_read_json(rdir / FILE_META) or {}).get("generation") != generation:

@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .identity import AGENT, PREFIX
 from .lifecycle import _TURN_RESULT, _run_is_terminal
 from .logs import _count_lines, log_preview
 from .parsing import ParsedEvent, Section, _read_log_line
@@ -276,7 +277,7 @@ def _scan_for_warnings(rdir: Path) -> dict[str, Any] | None:
         "sample": found,
         "hint": (
             "Output contains ERROR / FAIL / panic / fatal lines even though "
-            "exit code may be 0. Use runner_grep with the same patterns or "
+            f"exit code may be 0. Use {PREFIX}_grep with the same patterns or "
             "inspect the logs at runRoot to confirm the run actually did "
             "what you wanted."
         ),
@@ -300,17 +301,17 @@ def _attach_still_running(response: dict[str, Any], meta: dict[str, Any]) -> Non
         response["followUp"] = (
             f"The {BLOCKING_WAIT_SEC}s wait window elapsed; the sub-agent "
             f"turn is STILL ACTIVE (NOT killed). Call "
-            f"research_and_code_assistant_agent with just runId={run_id!r} "
+            f"{AGENT} with just runId={run_id!r} "
             f"(no ask) to keep waiting for the response -- it auto-waits "
             f"another {BLOCKING_WAIT_SEC}s and returns finalReply when "
-            f"ready. Repeat until terminal:true. Use runner_kill to abort."
+            f"ready. Repeat until terminal:true. Use {PREFIX}_kill to abort."
         )
     else:
         response["followUp"] = (
             f"The {BLOCKING_WAIT_SEC}s wait window elapsed; the run is STILL ACTIVE "
-            f"(NOT killed). Just call runner_status with runId={run_id!r} "
+            f"(NOT killed). Just call {PREFIX}_status with runId={run_id!r} "
             f"again -- it will automatically wait another {BLOCKING_WAIT_SEC}s for "
-            f"this blocking run. Repeat until terminal:true. Use runner_kill to abort."
+            f"this blocking run. Repeat until terminal:true. Use {PREFIX}_kill to abort."
         )
 
 
@@ -446,7 +447,7 @@ def _attach_turn(response, meta, terminal, turn):
                 # the per-call hint storm that lived in the old design.
                 response["transcriptHint"] = (
                     "finalReply.text is the sub-agent's complete answer. "
-                    "Use runner_grep on stdout for rendered progress and replies, or stderr for raw events."
+                    f"Use {PREFIX}_grep on stdout for rendered progress and replies, or stderr for raw events."
                 )
 
             pg = agent_compact.get("progress")
@@ -653,7 +654,7 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
                 "suppressedTestEvents": {
                     "passed": suppressed_pass,
                     "skipped": suppressed_skip,
-                    "hint": "Per-test pass/skip events hidden to keep response compact. Pass verbose:true to see them, or call runner_section to drill into a package.",
+                    "hint": f"Per-test pass/skip events hidden to keep response compact. Pass verbose:true to see them, or call {PREFIX}_section to drill into a package.",
                 }
             }
             if (suppressed_pass + suppressed_skip) > 0
@@ -679,11 +680,11 @@ def _event_delta(sections, new_events, cursor_line, new_cursor_line, parser_used
             {
                 "truncatedEvents": truncated_events,
                 "truncatedHint": (
-                    f"Multiple events share line {last_delivered}. Use runner_section for omitted details on that line. "
+                    f"Multiple events share line {last_delivered}. Use {PREFIX}_section for omitted details on that line. "
                     if split_line
                     else ""
                 )
-                + f"Pass since={last_delivered} to runner_status for later lines.",
+                + f"Pass since={last_delivered} to {PREFIX}_status for later lines.",
             }
             if truncated_events > 0
             else {}

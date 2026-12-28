@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from .identity import PREFIX
 from .guide import bash_source
 from .storage import find_run_root
 
@@ -151,7 +152,7 @@ def _suggest_split(analysis: dict, cwd: Path) -> list[dict]:
         if (not words or words[0] in stateful or re.match(r"\w+=", step)
                 or analyze_command(step)["shouldGate"]):
             return []
-    return [dict(tool="runner_start", cmd=step, cwd=str(cwd)) for step in steps]
+    return [dict(tool=f"{PREFIX}_start", cmd=step, cwd=str(cwd)) for step in steps]
 
 
 def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[str, Any]:
@@ -170,7 +171,7 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
     payload: dict[str, Any] = {
         "error": "command gated (not run)",
         "why": " ".join(reasons),
-        "fix": "Run the producer directly with runner_start and search with runner_grep. "
+        "fix": f"Run the producer directly with {PREFIX}_start and search with {PREFIX}_grep. "
                "Use a script for shared state or dependent steps. Preserve exit codes.",
     }
     calls = _suggest_split(analysis, cwd)
@@ -184,7 +185,7 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
     payload["optionB_scriptWorkflow"] = {
         "note": (
             "Put reusable/one-off runner scripts in this project's "
-            ".runner/scripts/ directory. Check git status before committing. "
+            f".{PREFIX}/scripts/ directory. Check git status before committing. "
             "Instrument them with the "
             "runnerlog helpers so each step reports structured status "
             "(section_start/end, metric, event) -- much better than parsing "
@@ -205,10 +206,10 @@ def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[s
             '  exit "$rc"\n'
             "fi\n"
         ),
-        "thenRun": "runner_start "
+        "thenRun": f"{PREFIX}_start "
         + json.dumps({"cmd": "bash " + shlex.quote(task.as_posix()), "cwd": str(cwd)}),
         "helpersTool": (
-            "Call runner_helpers for ready-to-paste bash/python/CLI "
+            f"Call {PREFIX}_helpers for ready-to-paste bash/python/CLI "
             "instrumentation snippets and exact paths."
         ),
     }

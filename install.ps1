@@ -33,6 +33,7 @@ param(
     [switch]$Yes,
     [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.5" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
+    [string]$Prefix = $(if ($null -ne $env:RUNNER_MCP_PREFIX) { $env:RUNNER_MCP_PREFIX } else { "runner" }),
     [switch]$NoRegister
 )
 
@@ -52,7 +53,10 @@ function Have($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
 # --- Paths -------------------------------------------------------------------
 $DataHome = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME ".local\share" }
-$InstallDir = Join-Path $DataHome $Tool
+if ($Prefix -cnotmatch '\A[a-z][a-z0-9]{0,19}\z') { Die "invalid Runner prefix" }
+$CliName = "$Prefix-cli.exe"
+$LogName = "${Prefix}log.cmd"
+$InstallDir = Join-Path $DataHome "$Prefix-mcp"
 $PayloadBin = Join-Path $InstallDir "bin"
 $BinDir = Join-Path $HOME ".local\bin"
 $PathMarker = Join-Path $InstallDir "added-to-path"
@@ -175,6 +179,7 @@ function Install-Payload($zipPath, $work) {
     $next = "$InstallDir.stage.$([guid]::NewGuid())"
     New-Item -ItemType Directory -Force -Path $DataHome | Out-Null
     Copy-Item $root $next -Recurse
+    [IO.File]::WriteAllText((Join-Path $next "PREFIX"), $Prefix, [Text.Encoding]::ASCII)
     & $script:PythonBin (Join-Path $next "core\runner_core.py") diagnostics
     if ($LASTEXITCODE -ne 0) { Die "Invalid staged payload" }
     if (Test-Path $PathMarker) { Copy-Item $PathMarker $next }
@@ -201,7 +206,7 @@ function Install-Payload($zipPath, $work) {
 function Install-Clis {
     Step "Putting the CLIs on PATH ($BinDir)"
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-    $exe = Join-Path $BinDir "runner-cli.exe"
+    $exe = Join-Path $BinDir $CliName
     $old = Move-Aside $exe
     try { Copy-Item (Join-Path $PayloadBin "runner-cli.exe") $exe }
     catch {
@@ -210,9 +215,9 @@ function Install-Clis {
     }
     if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
     Ok "Copied $exe"
-    $shim = "@echo off`r`nrem runner-mcp shim`r`n""$InstallDir\lib\runnerlog.cmd"" %*`r`nexit /b %ERRORLEVEL%`r`n"
-    [IO.File]::WriteAllText((Join-Path $BinDir "runnerlog.cmd"), $shim)
-    Ok "Wrote $(Join-Path $BinDir 'runnerlog.cmd')"
+    $shim = "@echo off`r`nrem $Prefix-mcp shim`r`n""$InstallDir\lib\runnerlog.cmd"" %*`r`nexit /b %ERRORLEVEL%`r`n"
+    [IO.File]::WriteAllText((Join-Path $BinDir $LogName), $shim)
+    Ok "Wrote $(Join-Path $BinDir $LogName)"
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $parts = @(); if ($userPath) { $parts = @($userPath.Split(';') | Where-Object { $_ }) }
     if ($parts -notcontains $BinDir) {
@@ -233,8 +238,8 @@ function Test-OursInBin($name) {
     $p = Join-Path $BinDir $name
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
     if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    if ($name -eq "runnerlog.cmd") { return [bool](Select-String -Path $p -SimpleMatch "rem runner-mcp shim" -Quiet) }
-    $mine = Join-Path $PayloadBin $name
+    if ($name -eq $LogName) { return [bool](Select-String -Path $p -SimpleMatch "rem $Prefix-mcp shim" -Quiet) }
+    $mine = Join-Path $PayloadBin "runner-cli.exe"
     if (-not (Test-Path $mine)) { return $false }
     return (Get-FileHash $p).Hash -eq (Get-FileHash $mine).Hash
 }
@@ -257,7 +262,7 @@ function Invoke-Uninstall {
         if ($LASTEXITCODE -ne 0) { Die "Could not remove registrations" }
     }
 
-    foreach ($name in @("runner-cli.exe", "runnerlog.cmd")) {
+    foreach ($name in @($CliName, $LogName)) {
         $p = Join-Path $BinDir $name
         if (Test-OursInBin $name) {
             if ($Yes) { Remove-Item $p -Force; Ok "removed $p" } else { Info "would remove $p" }
@@ -273,14 +278,15 @@ function Invoke-Uninstall {
     } else { Info "install dir not found: $InstallDir" }
 
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($addedPath -and $userPath -and ($userPath.Split(';') -contains $BinDir)) {
+    $otherCli = Get-ChildItem -LiteralPath $BinDir -Filter '*-cli.exe' -ErrorAction SilentlyContinue
+    if (-not $otherCli -and $addedPath -and $userPath -and ($userPath.Split(';') -contains $BinDir)) {
         if ($Yes) {
             [Environment]::SetEnvironmentVariable("Path", (($userPath.Split(';') | Where-Object { $_ -and $_ -ne $BinDir }) -join ';'), "User")
             Ok "removed $BinDir from the user PATH"
         } else { Info "would remove $BinDir from the user PATH" }
     }
 
-    if ($Yes) { Ok "$Tool uninstalled."; Info "Per-project .runner\ run data was left untouched." }
+    if ($Yes) { Ok "$Tool uninstalled."; Info "Per-project .$Prefix\ run data was left untouched." }
     else { Warn "Dry run complete. Re-run with -Yes to actually uninstall." }
     Write-Host ""
 }
@@ -293,7 +299,7 @@ function Invoke-Install {
     Info "Platform: $platform"
     Test-Deps
     # Compare against the previous payload before replacing it.
-    foreach ($name in @("runner-cli.exe", "runnerlog.cmd")) {
+    foreach ($name in @($CliName, $LogName)) {
         $path = Join-Path $BinDir $name
         if ((Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) -and -not (Test-OursInBin $name)) {
             Die "$path belongs to another installation. Move it before installing Runner."
@@ -311,7 +317,7 @@ function Invoke-Install {
     Register-Agents
     Write-Host ""
     Ok "$Tool v$Version installed to $InstallDir"
-    Info "CLIs: $BinDir\runner-cli.exe, $BinDir\runnerlog.cmd"
+    Info "CLIs: $BinDir\$CliName, $BinDir\$LogName"
     Info "Restart your agent (Claude Code / Codex / Copilot / opencode / Grok / VS Code) to load the MCP server."
     Write-Host ""
 }

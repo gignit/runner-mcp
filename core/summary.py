@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from .identity import PREFIX
 from .parsing import Section
 from .settings import (
     TEST_FAILURE_DETAIL_CAP,
@@ -147,7 +148,7 @@ def _build_test_summary(
             seen_pkgs.add(pkg)
             next_calls.append(
                 {
-                    "tool": "runner_section",
+                    "tool": f"{PREFIX}_section",
                     "args": {"runId": run_id, "name": pkg},
                     "purpose": f"Full output for failed package {pkg}.",
                 }
