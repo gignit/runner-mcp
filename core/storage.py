@@ -72,6 +72,9 @@ def _ensure_in_git_exclude(git_root: Path, entry: str) -> None:
             # Worktrees and submodules have a gitfile. Ask Git for the shared exclude path.
             result = subprocess.run(
                 ["git", "-C", str(git_root), "rev-parse", "--git-path", "info/exclude"],
+                # The MCP worker's stdin is a live cancellation pipe. On Windows
+                # passing it to Git can hang even the timeout cleanup.
+                stdin=subprocess.DEVNULL,
                 env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                 capture_output=True,
                 timeout=3,

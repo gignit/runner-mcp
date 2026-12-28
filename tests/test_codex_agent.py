@@ -283,6 +283,8 @@ class CodexCatalogTests(unittest.TestCase):
             stderr="",
         )
         self.assertEqual(codex.available_models()[0]["model"], "gpt-test")
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
         self.assertEqual(codex.validate_model("gpt-test"), (True, ["gpt-test"]))
         self.assertEqual(codex.validate_model("bad"), (False, ["gpt-test"]))
 

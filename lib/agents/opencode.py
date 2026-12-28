@@ -150,8 +150,10 @@ def list_models(provider: str) -> list[str]:
     try:
         proc = subprocess.run(
             [_exe("opencode"), "models", provider],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
@@ -179,8 +181,10 @@ def available_models() -> list[dict[str, Any]]:
     try:
         proc = subprocess.run(
             [_exe("opencode"), "models"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):

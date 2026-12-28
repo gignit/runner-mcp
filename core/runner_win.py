@@ -184,6 +184,7 @@ def kill_tree(meta: dict[str, Any]) -> bool:
         if pid > 0 and created and process_alive(pid, created):
             r = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(pid)],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=CREATE_NO_WINDOW,
@@ -302,6 +303,7 @@ def _wmi_create(cmdline: str, cwd: str) -> int | None:
     try:
         out = subprocess.run(
             [ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             env=env,

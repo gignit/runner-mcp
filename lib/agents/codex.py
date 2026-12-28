@@ -124,8 +124,10 @@ def _catalog() -> list[dict[str, Any]]:
     try:
         proc = subprocess.run(
             [_exe(command()[0]), "debug", "models"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
     except (OSError, subprocess.SubprocessError):
