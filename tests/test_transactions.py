@@ -81,6 +81,7 @@ class TransactionTests(unittest.TestCase):
             "ssh host 'cd project && make | tail'", "python3 -c 'a = 1\nprint(a)'",
             "printf 'one\ntwo | tail'", "printf foo | python3 consume.py",
             "printf foo \\\n bar", "bash build.sh", "echo a\\|tail", "echo ok\n",
+            "ssh host 'make |& tail -1'", "printf 'example |& tail'",
         ):
             with self.subTest(cmd=cmd):
                 self.assertFalse(commands.analyze_command(cmd)["shouldGate"])

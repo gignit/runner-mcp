@@ -146,6 +146,7 @@ class StdioTests(unittest.TestCase):
         key = "optionA_splitIntoSeparateRunnerStarts"
         for cmd in (
             "false | command tail -1", "false | env FOO=1 tail -1",
+            "false |& tail -1", "bash -c 'false |& tee build.log'",
             "env bash -lc 'false | tail -1'", "sh -c 'false; echo done'",
             "printf start && false | tail -1", "export X=1 && printenv X",
             "cd missing && pwd", "cd worker || pwd", "false && true || echo failed",

@@ -103,7 +103,8 @@ def analyze_command(cmd: str, depth: int = 0) -> dict[str, Any]:
     filters = []
     wrapped = False
     for step in steps:
-        segments, _ = _split_shell(step, {"|"})
+        # Bash |& sends stderr through the same filter and masks the producer's exit too.
+        segments, _ = _split_shell(step, {"|", "|&"})
         for index, segment in enumerate(segments):
             words = _command_words(segment)
             if not words:
