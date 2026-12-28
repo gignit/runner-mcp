@@ -107,7 +107,10 @@ def snapshot(rdir: Path, wait: bool, wait_sec: int = BLOCKING_WAIT_SEC):
 
 def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
     wait_sec = getattr(args, "wait_sec", BLOCKING_WAIT_SEC)
-    meta, events, sections, synth, turn = snapshot(rdir, True, wait_sec)
+    # A runId-only agent poll waits by default, even for a background
+    # dispatch. An explicit blocking:false requests just the current view.
+    wait = getattr(args, "blocking", True)
+    meta, events, sections, synth, turn = snapshot(rdir, wait, wait_sec)
     terminal = _run_is_terminal(synth, turn)
     response = _build_status_response(
         events=events,
@@ -128,7 +131,7 @@ def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
     # poll the dispatch tool with just runId.
     # _attach_still_running picks the right hint based on
     # meta.agentRuntime.
-    if not terminal:
+    if wait and not terminal:
         _attach_still_running(response, meta, wait_sec)
     finish_preview(response, rdir, args)
     print(json.dumps(response, indent=2 if getattr(args, "pretty", False) else None))

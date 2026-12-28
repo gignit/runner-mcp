@@ -242,7 +242,7 @@ def command_tree():
         "--no-blocking",
         dest="blocking",
         action="store_false",
-        help="fire-and-forget; return immediately with the runId so the caller can poll later",
+        help="dispatch in the background or poll an existing turn without waiting",
     )
     p.add_argument("--pretty", action="store_true")
     p.set_defaults(func=cmd_agent)

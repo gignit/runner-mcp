@@ -473,6 +473,7 @@ research_and_code_assistant_agent { runId, ask: "Now fix the two highest-severit
 # Fire-and-forget while you do other work, then poll for the reply:
 research_and_code_assistant_agent { ask: "...", blocking: false } -> { runId, stillRunning: true }
 research_and_code_assistant_agent { runId }   # poll: returns the reply when ready
+research_and_code_assistant_agent { runId, blocking: false }   # check progress without waiting
 
 # Choose a backend or omit agent to use agents.default
 research_and_code_assistant_agent { ask: "...", agent: "claude" }

@@ -52,7 +52,7 @@
       "cwd": "Backend project takes precedence. Cross-project runs appear in both projects.",
       "remoteHost": "SSH alias for the selected agent. Continue using the Runner ID.",
       "listModels": "List models. Only agent may accompany this flag.",
-      "blocking": "Default true. False returns a runId immediately."
+      "blocking": "Default true. False dispatches in the background or polls without waiting."
     }
   ]
 }

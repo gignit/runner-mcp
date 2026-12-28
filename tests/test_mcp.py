@@ -707,6 +707,9 @@ else:
         rid = self.call(AGENT, ask="initial", blocking=False)["runId"]
         self.jobs.add(rid)
         self.call("runner_wait_for", runId=rid, stream="stderr", pattern=sid)
+        immediate = self.call(AGENT, runId=rid, blocking=False)
+        self.assertEqual(immediate["agent"]["turnState"], "running")
+        self.assertNotIn("blockingWaitSec", immediate)
         poll = self.call(AGENT, runId=rid)
         self.assertEqual(poll["blockingWaitSec"], 1)
         self.assertTrue(self.call("runner_list")[0]["stalled"])
