@@ -108,11 +108,38 @@ def clean_claude_projects(data, run, remove):
             run("remove", PREFIX, "-s", "local", cwd=directory)
 
 
-def edit_config(path, key, remove, *, opencode=False):
+def opencode_v2(exe):
+    try:
+        result = subprocess.run(
+            [exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=10, check=True, cwd=HOME,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    version = re.search(r"(?im)^\s*(?:opencode\s+)?v?(\d+)\.", result.stdout)
+    return bool(version and int(version[1]) >= 2)
+
+
+def edit_config(path, key, remove, *, opencode=False, nested=False):
     if path.is_symlink():
         path = path.resolve()
     config = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     servers = config.setdefault(key, {})
+    migrated = {}
+    if opencode:
+        group = servers.get("servers")
+        if isinstance(group, dict):
+            # A v1 server can itself be called "servers".
+            nested = not isinstance(group.get("type"), str)
+        if nested:
+            old = servers.get(PREFIX, {})
+            command = old.get("command") if isinstance(old, dict) else None
+            if isinstance(command, list) and len(command) == 2 and command[1] in (ENTRY, PREVIOUS):
+                if old.get("enabled") is False and not remove:
+                    print(f"Preserved disabled registration in {path}")
+                    return
+                migrated = servers.pop(PREFIX)
+            servers = servers.setdefault("servers", {})
     entry = servers.get(PREFIX, {})
     if entry:
         argv = entry.get("command", []) if opencode else entry.get("args", [])
@@ -121,18 +148,24 @@ def edit_config(path, key, remove, *, opencode=False):
             print(f"Preserved custom registration in {path}")
             return
     if remove:
-        if not entry:
+        if not entry and not migrated:
             return
-        del servers[PREFIX]
+        servers.pop(PREFIX, None)
     else:
-        updated = dict(entry)
+        updated = dict(entry or migrated)
         if opencode:
             updated.update(type="local", command=[PYTHON, ENTRY])
-            updated.setdefault("enabled", True)
-            updated.setdefault("timeout", 600000)
+            if nested:
+                if migrated and not entry:
+                    updated.pop("enabled", None)
+                    updated.pop("timeout", None)
+                updated.setdefault("codemode", False)
+            else:
+                updated.setdefault("enabled", True)
+                updated.setdefault("timeout", 600000)
         else:
             updated.update(type="stdio", command=PYTHON, args=[ENTRY])
-        if entry == updated:
+        if entry == updated and not migrated:
             return
         servers[PREFIX] = updated
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,7 +258,8 @@ def main(remove):
             if not exe:
                 continue
             if name == "opencode":
-                edit_config(CONFIG / "opencode/opencode.json", "mcp", remove, opencode=True)
+                edit_config(CONFIG / "opencode/opencode.json", "mcp", remove,
+                            opencode=True, nested=opencode_v2(exe))
             else:
                 register_cli(name, exe, remove)
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:

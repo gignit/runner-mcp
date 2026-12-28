@@ -11,6 +11,45 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "core/register.py"
 
 
+class OpenCodeTests(unittest.TestCase):
+    def test_v2_install_upgrade_and_remove(self):
+        from unittest.mock import patch
+        from core import register
+
+        with patch.object(register.subprocess, "run") as run:
+            for version, nested in (("opencode v2.3.2", True), ("2.0.1", True), ("1.9.1", False)):
+                run.return_value.stdout = version
+                self.assertEqual(register.opencode_v2("opencode"), nested)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "opencode.json"
+            with patch.object(register, "PREFIX", "runner2"):
+                register.edit_config(path, "mcp", False, opencode=True, nested=True)
+                expected = dict(type="local", command=[register.PYTHON, register.ENTRY], codemode=False)
+                self.assertEqual(json.loads(path.read_bytes())["mcp"], {"servers": {"runner2": expected}})
+                original = {"type": "local", "command": ["node", "original.js"]}
+                old = dict(type="local", command=expected["command"], enabled=True, timeout=600000)
+                path.write_text(json.dumps({"mcp": {"servers": {"runner": original}, "runner2": old}}))
+                for _ in range(2):
+                    register.edit_config(path, "mcp", False, opencode=True)
+                    self.assertEqual(json.loads(path.read_bytes())["mcp"],
+                                     {"servers": {"runner": original, "runner2": expected}})
+                register.edit_config(path, "mcp", True, opencode=True)
+                self.assertEqual(json.loads(path.read_bytes())["mcp"], {"servers": {"runner": original}})
+
+    def test_opencode_preserves_custom_entries(self):
+        from core import register
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "opencode.json"
+            custom = {register.PREFIX: {"command": ["custom"]}}
+            for group in (custom, {"servers": custom}):
+                before = json.dumps({"mcp": group})
+                path.write_text(before)
+                for remove in (False, True):
+                    register.edit_config(path, "mcp", remove, opencode=True)
+                    self.assertEqual(path.read_text(), before)
+
+
 @unittest.skipUnless(os.name == "posix", "POSIX CLI fixtures")
 class InstallerTests(unittest.TestCase):
     def test_missing_script_repair_and_duplicate_scope(self):
