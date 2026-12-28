@@ -54,6 +54,23 @@ class OpencodeFindSessionTests(unittest.TestCase):
         found = opencode.find_session(SESSION_ID, str(self.caller))
         self.assertTrue(found["sameProject"])
 
+    def test_v2_adoption_uses_provider_directory_even_with_an_old_table(self) -> None:
+        db = self.data / "opencode" / "opencode.db"
+        make_db(db, [(SESSION_ID, str(self.other))])
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("ALTER TABLE session RENAME TO session_v2")
+            self.assertIsNone(opencode.find_session("ses_missing", str(self.caller)))
+            self.assertEqual(opencode.find_session(SESSION_ID)["projectDir"], str(self.other))
+            conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)")
+            conn.execute("INSERT INTO session VALUES (?, ?)", (SESSION_ID, str(self.caller)))
+            conn.commit()
+            found = opencode.find_session(SESSION_ID, str(self.caller))
+            self.assertEqual(found["projectDir"], str(self.other))
+            self.assertFalse(found["sameProject"])
+        finally:
+            conn.close()
+
     def test_channel_database_is_searched(self) -> None:
         make_db(self.data / "opencode" / "opencode.db", [])
         make_db(self.data / "opencode" / "opencode-beta.db", [(SESSION_ID, str(self.other))])

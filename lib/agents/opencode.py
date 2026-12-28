@@ -92,7 +92,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     anywhere else, the turn still executes (in the session directory's
     instance) but `--format json` emits no events on stdout, so runner
     captures nothing and never sees the reply. The owning directory is
-    the `session.directory` column of opencode's database.
+    the directory recorded in OpenCode's session table (session_v2 in v2).
 
     Returns None when a readable database exists and none of them holds
     the session. Otherwise:
@@ -121,17 +121,21 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
         except sqlite3.Error:
             continue
         try:
-            row = conn.execute("SELECT directory FROM session WHERE id = ?", (session_id,)).fetchone()
-        except sqlite3.Error:
-            continue
+            # A provider upgrade can leave both tables in the same database.
+            for table in ("session_v2", "session"):
+                try:
+                    row = conn.execute(
+                        f"SELECT directory FROM {table} WHERE id = ?", (session_id,)
+                    ).fetchone()
+                except sqlite3.Error:
+                    continue
+                readable = True
+                if row is not None:
+                    directory = row[0] if isinstance(row[0], str) and row[0] else None
+                    same = bool(cwd and directory and Path(directory).resolve() == Path(cwd).resolve())
+                    return {"projectDir": directory, "sameProject": same, "database": str(db)}
         finally:
             conn.close()
-        readable = True
-        if row is None:
-            continue
-        directory = row[0] if isinstance(row[0], str) and row[0] else None
-        same = bool(cwd and directory and str(Path(directory).resolve()) == str(Path(cwd).resolve()))
-        return {"projectDir": directory, "sameProject": same, "database": str(db)}
     if readable:
         return None
     return {"projectDir": None, "sameProject": True, "database": None}
