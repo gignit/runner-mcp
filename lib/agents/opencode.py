@@ -182,11 +182,11 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
     Returns (is_valid, valid_models). valid_models is the full list for
     the provider so the caller can render it in the invalid-model error.
-    A malformed model (no "/") is invalid with an empty list.
+    Give a format hint for malformed IDs. An empty catalog means discovery failed.
     """
-    if not model or "/" not in model:
-        return (False, [])
-    provider = model.split("/", 1)[0]
+    provider, _, slug = model.partition("/")
+    if not provider or not slug or provider.startswith("-"):
+        return False, ["provider/model"]
     valid = list_models(provider)
     return (model in valid, valid)
 

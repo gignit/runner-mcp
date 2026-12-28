@@ -817,6 +817,37 @@ else:
         self.assertIn("x" * 100000, (Path(result["runRoot"]) / "stderr.log").read_text())
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_catalog_unavailable_does_not_replace_a_turn(self):
+        self.close()
+        provider = self.root / "probe"
+        provider.write_text(
+            f"#!{sys.executable}\n"
+            + r"""
+import sys,json
+from pathlib import Path
+if "debug" in sys.argv:
+    if not Path("offline").exists():
+        print(json.dumps(dict(models=[dict(slug="selected")])))
+    sys.exit(0)
+assert sys.argv[sys.argv.index("--model")+1] == "selected"
+print(json.dumps(dict(type="thread.started",thread_id="019fa2b2-15f4-7a40-8d16-e3977765d17e")))
+print(json.dumps(dict(type="item.completed",item=dict(type="agent_message",text="ok"))))
+print(json.dumps(dict(type="turn.completed")))
+"""
+        )
+        provider.chmod(0o755)
+        self.env["RUNNER_MCP_CODEX_BIN"] = str(provider)
+        self.connect()
+        rid = self.call(AGENT, agent="codex", ask="start", model="selected")["runId"]
+        (self.root / "offline").touch()
+        failed = self.call(AGENT, runId=rid, ask="change", model="new", allow_error=True)
+        self.assertIn("Could not verify", failed["error"])
+        self.assertNotIn("invalidModel", failed)
+        reply = self.call(AGENT, runId=rid, ask="keep", model="selected")
+        self.assertEqual(reply["agent"]["turn"], 2)
+        self.assertEqual(reply["finalReply"]["text"], "ok")
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_claude_catalog_and_nonzero_exit(self):
         self.close()
         provider = self.root / "custom claude"

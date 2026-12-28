@@ -34,7 +34,9 @@ class CopilotTests(unittest.TestCase):
             "decisionModels": [{"id": "decision-only"}],
         }
         body = json.dumps(dict(jsonrpc="2.0", id=1, result=result)).encode()
-        run.return_value.stdout = b"Content-Length: %d\r\n\r\n" % len(body) + body
+        frame = b"Content-Length: %d\r\n\r\n" % len(body) + body
+        notification = b'Content-Length: 2\r\n\r\n{}'
+        run.return_value.stdout = notification + frame + notification
         with patch.object(copilot, "command", return_value=["/fixture/copilot"]):
             models = copilot.available_models()
         self.assertEqual([m["model"] for m in models], ["auto", "custom"])

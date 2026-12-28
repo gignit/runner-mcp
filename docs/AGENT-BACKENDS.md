@@ -46,7 +46,7 @@ executable might be installed on a different host.
 | `render_command(prompt_path, cmd) -> str` | Bind the local prompt and renderer to the prepared command. Prefer `common.renderer(path)`. It feeds the UTF-8 file to stdin. Use `wraps_process=True` when the renderer starts the command itself and checks for a terminal event. |
 | `available_models() -> list[dict]` | Return entries with `model` and optional `description`. Use a bounded, noninteractive probe. Return an empty list when discovery is unavailable. |
 | `MODELS_NOTE: str` | Describe the source and authority of the model list. A short advisory list can be valid. |
-| `validate_model(model) -> (bool, list[str])` | Validate an explicit local override and return choices or hints for a rejected value. Never silently change models. |
+| `validate_model(model) -> (bool, list[str])` | Validate a changed local override. Return choices or format hints for an invalid ID. Return `(False, [])` if discovery produced no catalog. Keep the current turn running on either failure. |
 | `looks_like_session_id(value) -> bool` | Match the complete native ID with `common.session_matcher(pattern)` or reuse `common.uuid_session_id`. Reject path fragments. |
 | `find_session(session_id, cwd=None) -> dict or None` | Verify native storage and return `projectDir` and `sameProject`, optionally a transcript or database path. Resolve the actual owner directory. A regex alone cannot distinguish providers sharing UUIDs. |
 | `extract(rdir) -> dict` | Recover the first valid `sessionId` from the conversation log. The other summary fields are `lastReason`, `lastTokens` and `toolCallCount`. Only Runner persists metadata. |

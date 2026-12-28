@@ -60,6 +60,15 @@ class RuntimeConfigTests(unittest.TestCase):
                 with patch.dict(os.environ, {f"RUNNER_MCP_{name.upper()}_BIN": cli}):
                     self.assertEqual(runtime.command()[0], cli)
 
+    def test_claude_accepts_bedrock_and_advertised_gateway_ids(self):
+        backend = agents.get("claude")
+        arn = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/team"
+        with patch.object(backend, "available_models", return_value=[{"model": "gateway/team"}]) as probe:
+            self.assertTrue(backend.validate_model(arn)[0])
+            probe.assert_not_called()
+            self.assertTrue(backend.validate_model("gateway/team")[0])
+            self.assertFalse(backend.validate_model("other/provider")[0])
+
     def test_opencode_uses_same_binary_for_both_catalog_calls(self):
         backend = agents.get("opencode")
         self.path.write_text(json.dumps({"agents": {"executables": {"opencode": sys.executable}}}))

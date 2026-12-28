@@ -23,6 +23,23 @@ from .common import uuid_session_id as looks_like_session_id
 MODELS_NOTE = "Copilot CLI account catalog. Only auto is shown if discovery is unavailable. Check /model in Copilot."
 
 
+def _catalog_reply(data: bytes) -> list:
+    """Read the models.list response, ignoring unrelated SDK notifications."""
+    while data:
+        header, _, body = data.partition(b"\r\n\r\n")
+        length = re.search(rb"(?im)^content-length:\s*(\d+)\s*$", header)
+        if not length:
+            break
+        size = int(length[1])
+        if not 0 < size <= len(body):
+            break
+        reply = json.loads(body[:size])
+        if isinstance(reply, dict) and reply.get("id") == 1:
+            return reply["result"]["models"]
+        data = body[size:]
+    return []
+
+
 def available_models() -> list[dict]:
     """Ask the CLI's SDK server for chat models without creating a session."""
     models = {"auto": {"model": "auto", "description": "Let Copilot select a model"}}
@@ -33,9 +50,7 @@ def available_models() -> list[dict]:
             input=b"Content-Length: %d\r\n\r\n" % len(request) + request,
             capture_output=True, timeout=10, check=True,
         )
-        # A single Content-Length framed JSON-RPC response, then EOF.
-        reply = json.loads(proc.stdout.partition(b"\r\n\r\n")[2])
-        catalog = reply["result"]["models"]
+        catalog = _catalog_reply(proc.stdout)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return list(models.values())
     for item in catalog if isinstance(catalog, list) else []:

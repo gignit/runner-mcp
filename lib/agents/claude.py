@@ -149,9 +149,8 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     Claude Code accepts aliases (sonnet, opus, haiku) or full model ids
     (claude-sonnet-5, claude-opus-4-8, ...) -- there is no cheap local
     catalog to enumerate, so anything plausible passes through and an
-    actually-unknown model surfaces as an API error in the turn. The one
-    shape we reject up front is opencode's `provider/model` form, since
-    that's the likeliest cross-backend mistake.
+    actually-unknown model surfaces as an API error in the turn. Bedrock
+    resource ARNs contain a slash, as can gateway IDs listed by the CLI.
     """
     hints = [
         "sonnet",
@@ -159,8 +158,10 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
         "haiku",
         "(or a full model id like claude-sonnet-5)",
     ]
-    if not model or "/" in model:
+    if not model or model.startswith(("-", "/")) or any(ch.isspace() for ch in model):
         return (False, hints)
+    if "/" in model and not (model.startswith("arn:") and ":bedrock:" in model):
+        return any(m["model"] == model for m in available_models()), hints
     return (True, hints)
 
 

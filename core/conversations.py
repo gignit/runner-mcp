@@ -393,9 +393,14 @@ def cmd_agent(args: argparse.Namespace) -> int:
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         requested_model = requested_model.strip() or None
-    if alias is None and requested_model is not None:
+    if alias is None and requested_model is not None and requested_model != meta.get("agentModel"):
         is_valid, valid_models = runtime.validate_model(requested_model)
         if not is_valid:
+            if not valid_models:
+                raise ValueError(
+                    f"Could not verify {requested_model!r}. No models returned by {runtime_name}. "
+                    "Check the CLI and account with listModels. No turn was started."
+                )
             print(
                 json.dumps(
                     {
@@ -453,9 +458,9 @@ def cmd_agent(args: argparse.Namespace) -> int:
             # Archive before replacement. A failed copy must leave the old prompt intact.
             prompts = rdir / "prompts"
             prompts.mkdir(exist_ok=True)
-            previous = rdir / "prompt.md"
-            if previous.exists():
-                (prompts / f"{meta['agentTurnCount']}.md").write_bytes(previous.read_bytes())
+            previous_prompt = rdir / "prompt.md"
+            if previous_prompt.exists():
+                (prompts / f"{meta['agentTurnCount']}.md").write_bytes(previous_prompt.read_bytes())
             (rdir / FILE_TRACKER).unlink(missing_ok=True)
 
         # Write the new turn's prompt. Backends consume it via file or stdin
