@@ -97,12 +97,21 @@ to a different commit or an existing release stops publication.
 The comparison install reads `~/.config/runner2-mcp/config.json`. Standard
 Runner uses `~/.config/runner-mcp/config.json`. On Windows, `~` is the user
 profile. `XDG_CONFIG_HOME` replaces `~/.config` and `RUNNER_MCP_CONFIG`
-overrides the entire path. Edits take effect on the next launch. The file
+overrides the entire path. Edits apply on the next request. The file
 is optional. The installer leaves your settings alone.
 
 ```json
 {
-  "shell": "bash",
+  "blockingWaitSec": 540,
+  "agents": {
+    "default": "opencode",
+    "executables": {},
+    "stallSec": 300
+  },
+  "mcp": {
+    "previewChars": 64000,
+    "grepLimit": 200
+  },
   "remoteHosts": {
     "enabled": false,
     "connectTimeoutSec": 10,
@@ -114,6 +123,35 @@ is optional. The installer leaves your settings alone.
   }
 }
 ```
+
+### Runtime preferences
+
+| Key | Default | Effect |
+|---|---|---|
+| `blockingWaitSec` | 540 | Wait 1–540 seconds per blocking start, status, readiness check or agent call. A shorter wait helps clients with shorter timeouts. The job keeps running. |
+| `agents.default` | `opencode` | Select the backend for a new conversation when `agent` is omitted. Continuation and adoption retain the original backend. |
+| `agents.executables` | `{}` | Map a local backend name to an executable name on PATH or an absolute path. Paths can contain spaces. |
+| `agents.stallSec` | 300 | Flag an active turn in the list after 1–86,400 seconds of silence on both streams. This never stops it. |
+| `mcp.previewChars` | 64,000 | Share 32,000–64,000 characters across the log text and search excerpts in an MCP reply. Files, local CLI output, TUI output and final agent replies are unchanged. |
+| `mcp.grepLimit` | 200 | Return 1–200 matches by default. Explicit `limit` on grep and `grepLimit` on status or section take precedence. |
+
+Use integer values for limits. For example, set `agents.executables` to
+`{"codex":"~/.local/bin/codex"}`. Each backend checks
+`RUNNER_MCP_<BACKEND>_BIN` first (for example `RUNNER_MCP_CODEX_BIN`),
+then its configured executable, then its usual discovery paths. Supply
+one executable without flags. An invalid override fails before steering
+an active turn. Local paths apply to dispatch and model discovery.
+SSH launches use the backend installed on the destination. Installer
+registration still detects CLIs independently on PATH.
+
+Run `make doctor` for source checkout diagnostics. To inspect the comparison
+install on macOS with default install paths, run
+`python3 ~/.local/share/runner2-mcp/core/runner_core.py diagnostics`.
+Check `configPath`, `configErrors`, `defaultAgent` and `agents`.
+During an invalid edit, inspection and polling can use built-in defaults.
+SSH authorization still requires valid configuration.
+
+### Shell and host selection
 
 Local commands use `RUNNER_SHELL`, then `shell`, then platform defaults.
 Omit `shell` for Bash on macOS/Linux or PowerShell on Windows. Agent
@@ -268,7 +306,7 @@ runner-cli
 
 The [agent guide](docs/GUIDE.md) is also available through `runner_guide`
 and the MCP resource `runner://guide`. The examples below use MCP tool
-names and arguments. A blocking call waits up to 540 seconds. Clients may
+names and arguments. A blocking call waits up to `blockingWaitSec` (default 540 seconds). Clients may
 end their own waits earlier. Use `blocking: false` for long jobs if your
 client has a shorter timeout. If you lose a call before receiving its ID,
 check `runner_list { limit: 20 }` before retrying. Include completed runs,
@@ -315,7 +353,7 @@ When `stillRunning` is true, poll `runner_status` with the same ID. Check
 nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines.
 Longer streams show the first 80 and last 80 with a gap marker.
 
-MCP previews share **64,000 characters of log text** per reply across
+MCP previews share **up to 64,000 characters of log text** per reply across
 both streams, runnerlog messages, test names, assertion details and
 embedded grep. This includes line numbers, section failure reasons,
 section tails and stderr returned when a readiness wait ends on exit.
@@ -436,7 +474,7 @@ research_and_code_assistant_agent { runId, ask: "Now fix the two highest-severit
 research_and_code_assistant_agent { ask: "...", blocking: false } -> { runId, stillRunning: true }
 research_and_code_assistant_agent { runId }   # poll: returns the reply when ready
 
-# Choose the backend with `agent` (default: opencode):
+# Choose a backend or omit agent to use agents.default
 research_and_code_assistant_agent { ask: "...", agent: "claude" }
 research_and_code_assistant_agent { ask: "...", agent: "codex" }
 research_and_code_assistant_agent { ask: "...", agent: "copilot" }
@@ -475,7 +513,7 @@ For a complete or interrupted turn, `agent.turnDurationSec` estimates
 elapsed time from launch through the last provider log write, bounded
 by the process duration. Reading old results does not restart the clock.
 
-**Backends.** `agent: "opencode"` (default), `"claude"`, `"codex"`, or `"copilot"`,
+**Backends.** `agent: "opencode"` (built-in default), `"claude"`, `"codex"`, or `"copilot"`,
 chosen when the conversation starts; later turns stay on that backend.
 Each must be installed and authenticated. Model overrides use each
 backend's own naming (`provider/model` for opencode, an alias/id for
