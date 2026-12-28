@@ -33,6 +33,9 @@ func (r runnerClient) runAction(scopeDir string, action appAction, selected *run
 		if action.Command == "purge" && json.Valid(stdout) {
 			return prettyJSON(stdout), "", "", nil, fmt.Errorf("Purge incomplete. See errors in the report.")
 		}
+		if json.Valid(stdout) {
+			return prettyJSON(stdout), "", "", nil, err
+		}
 		return "", "", "", nil, err
 	}
 	runID := extractRunID(stdout)
@@ -121,11 +124,9 @@ func buildActionArgs(scopeDir string, action appAction, selected *runSummary, va
 		if values["bypassSanityFilter"] == "true" {
 			args = append(args, "--bypass-sanity-filter")
 		}
-		if values["blocking"] == "true" {
-			args = append(args, "--blocking")
-		} else {
-			args = append(args, "--no-blocking")
-		}
+		// Wait only after the start has returned an ID. Esc can then
+		// cancel the status request without interrupting dispatch.
+		args = append(args, "--no-blocking")
 		if values["name"] != "" {
 			args = append(args, "--name="+values["name"])
 		}
@@ -242,14 +243,23 @@ func (r runnerClient) execJSON(args ...string) ([]byte, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		report := stdout.Bytes()
+		if !json.Valid(report) && json.Valid(stderr.Bytes()) {
+			report = stderr.Bytes()
+		}
+		var detail struct{ Error string }
+		_ = json.Unmarshal(report, &detail)
+		msg := detail.Error
+		if msg == "" {
+			msg = strings.TrimSpace(stderr.String())
+		}
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
 		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.Bytes(), fmt.Errorf("runner %s failed: %s", strings.Join(args, " "), msg)
+		return report, fmt.Errorf("%s", msg)
 	}
 	return stdout.Bytes(), nil
 }
@@ -297,9 +307,6 @@ func findCorePath() (string, error) {
 	}
 	if dataHome != "" {
 		candidates = append(candidates, filepath.Join(dataHome, prefix+"-mcp", "core", "runner_core.py"))
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(cwd, "core", "runner_core.py"))
 	}
 	for _, candidate := range candidates {
 		if fileExists(candidate) {

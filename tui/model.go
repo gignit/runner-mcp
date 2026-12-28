@@ -119,15 +119,16 @@ type logsMsg struct {
 }
 
 type actionMsg struct {
-	waitCtx    context.Context
-	selected   *runSummary
-	name       string
-	raw        string
-	runID      string
-	statusMsg  string
-	filter     *grepFilter
-	filterName string
-	err        error
+	waitAfterStart bool
+	waitCtx        context.Context
+	selected       *runSummary
+	name           string
+	raw            string
+	runID          string
+	statusMsg      string
+	filter         *grepFilter
+	filterName     string
+	err            error
 }
 
 type grepFilter struct {

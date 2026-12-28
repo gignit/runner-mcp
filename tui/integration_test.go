@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -87,7 +88,36 @@ time.sleep(60)
 			t.Fatal(err, string(raw))
 		}
 	} else {
-		do("start", map[string]string{"cmd": command, "name": "fixture", "description": "TUI integration"})
+		m := newModel(dir, core)
+		m.width, m.height = 120, 36
+		m.layout()
+		rejected := actionCmd(r, dir, actions["start"], nil, map[string]string{"cmd": "echo one | head"})()
+		next, _ := m.Update(rejected)
+		if result := next.(model); !result.modalOpen || !result.statusErr || !strings.Contains(rejected.(actionMsg).raw, "bypassSanityFilter") {
+			t.Fatal("missing sanity filter details", rejected)
+		}
+		m.busy = true
+		start := actionCmd(r, dir, actions["start"], nil, map[string]string{
+			"cmd": command, "name": "fixture", "description": "TUI integration", "blocking": "true",
+		})()
+		job.RunID = start.(actionMsg).runID
+		next, wait := m.Update(start)
+		m = next.(model)
+		if job.RunID == "" || wait == nil || m.cancelWait == nil || m.selectedID != job.RunID {
+			t.Fatal("blocking start did not transition to a cancellable wait", start)
+		}
+		done := make(chan tea.Msg, 1)
+		go func() { done <- wait() }()
+		next, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+		select {
+		case reply := <-done:
+			after, _ := next.(model).Update(reply)
+			if after.(model).busy || after.(model).modalOpen {
+				t.Fatal("cancelled wait still active")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Esc did not release status")
+		}
 	}
 	defer func() {
 		if job.RunID != "" {

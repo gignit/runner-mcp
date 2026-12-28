@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
@@ -95,7 +96,8 @@ func actionCmd(r runnerClient, scopeDir string, action appAction, selected *runS
 	return func() tea.Msg {
 		raw, runID, statusMsg, filter, err := r.runAction(scopeDir, action, selected, values)
 		return actionMsg{
-			waitCtx: r.waitCtx, selected: selected,
+			waitAfterStart: action.Command == "start" && values["blocking"] == "true",
+			waitCtx:        r.waitCtx, selected: selected,
 			name:       action.Name,
 			raw:        raw,
 			runID:      runID,
@@ -184,6 +186,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case actionMsg:
 		if msg.waitCtx != nil && msg.waitCtx.Err() != nil {
 			break
+		}
+		if msg.waitAfterStart && msg.err == nil && msg.runID != "" {
+			m.selectedID = msg.runID
+			client := m.runner
+			client.waitCtx, m.cancelWait = context.WithCancel(context.Background())
+			wait := appAction{Command: "status", Name: msg.name, NeedsSelection: true}
+			return m, actionCmd(client, m.scopeDir, wait, &runSummary{RunID: msg.runID}, map[string]string{"wait": "true"})
 		}
 		if m.cancelWait != nil {
 			m.cancelWait()
