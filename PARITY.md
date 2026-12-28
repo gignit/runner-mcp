@@ -307,13 +307,13 @@ suite at `893dde9`. The two repositories retain independent histories.
 - Six platform artifacts built from a clean archive and their checksums
   matched. Both PowerShell scripts parsed successfully on macOS.
 
-### Open checks and boundaries
+### Verification status and boundaries
 
 - [ ] Verify user PATH, both CLI names, shells, temporary-file cleanup,
   process trees, breakaway and WMI on native Windows. Keep Git Bash for
   agent turns until that check.
-- [ ] Refresh the operator's existing MCP client and compare both
-  registrations in the existing workspace. Fresh stdio clients passed.
+- [x] Compare both registrations in the operator's restarted MCP client.
+  See the live checks below.
 - [ ] If supporting downgrades, repair the old installer's JavaScript-only
   CLI entry detection. Installing 0.1.0 over a same-name Python payload
   can leave a stale script path. The side-by-side configuration avoids it.
@@ -323,3 +323,73 @@ section tails and embedded grep. It is not a whole-response ceiling.
 The full list and repeated terminal snapshots remain available for recovery.
 Use a list limit or state filter for small reads. The command gate detects
 common mistakes and does not parse every shell construct.
+
+### Live comparison from the restarted client on macOS
+
+Both registrations responded in the same workspace. The original ran
+0.1.0 with Copilot (`2ae578a`) as `runner`. NXGen ran 1.1.5 as `runner2`
+with its own history. This check used real providers and a separate Git
+project for the tasks. The earlier installed suite used fixtures for
+three providers.
+
+| Backend | Read the HTTP handler | Resume across MCP processes | Redirect while busy | Stop and resume |
+| --- | --- | --- | --- | --- |
+| Codex | Both passed | Both passed | Both passed | Both passed |
+| Claude | Both passed | Both passed | Both passed | Both passed |
+| OpenCode | Both passed | Both passed | Both passed | Both passed |
+| Copilot | Both passed | Both passed | Both passed | Both passed |
+
+Each conversation had a different test word. Turn 1 identified the HTTP
+response body. A fresh MCP process dispatched turn 2 using only the run
+ID and a new ask with blocking disabled, then exited before collection in the
+original client. Turn 4 replaced a running turn 3 immediately. Turn 5
+was explicitly killed and reported a failed turn with exit -9. Turn 6
+resumed it. Turns 2, 4 and 6 returned the correct word in all eight
+conversations with the original Runner and provider IDs. Final status
+and the destination list showed turn 6 complete.
+
+Immediate redirection is intentional (`cbf3e3d`, `ec48dbe`). A turn can
+finish while its process is still exiting. The caller can use the reply
+immediately. In this test the providers launched short sleeps in
+separate process groups. Those sleeps finished independently after the
+redirect. No late reply replaced the new one. Use the agent tool to
+resume a conversation and the restart tool to relaunch a service.
+NXGen rejected service restarts for all four agent IDs and directed the
+caller to send a new ask. Turn 6 and its reply remained intact.
+
+| Exercise | Original | NXGen |
+| --- | --- | --- |
+| HTTP service in a directory with spaces | Served the correct directory before and after restart, same ID, new PID and port, then stopped | Same |
+| Discover runs from the two projects | The service appeared at the origin and the four conversations at the destination. Known conversation IDs still worked from the origin. | All five appeared in both lists. Only the origin marked them remote. |
+| Go and pytest | Green suites passed. Red suites linked to the correct assertion through section calls. | Same |
+| Finished Go package followed by an unfinished test, exit 0 | Reported success | Reported an incomplete suite and failed result |
+| Malformed marker inside a failed section | Kept the failure despite exit 0 | Same |
+| Independent readers and replay | First reader saw four events then zero, second saw four, explicit replay returned four | Same |
+| Early ready banner followed by exit 3 | Wait matched and status showed failure | Same |
+| `false \| command tail -1` | Ran and returned success | Blocked before launch |
+| 50,002 lines on each stream | Reported 50,000 and omitted the final line from the preview. Grep found it at 50,063. | Reported 50,002 and showed the final line. Grep agreed on both streams. |
+| Repeated requested name | Added a numeric suffix | Kept the name. Use ID and start time to distinguish runs. |
+
+The original command path deliberately kept jobs discoverable from the
+caller (`core/runner_core.py`, `cmd_start`). OpenCode also needs its own
+session directory to deliver replies (`61f7a55`). NXGen preserves both
+properties with an origin reference and one run at the destination
+(`afdfae2`). Access from the origin depends on that destination remaining
+available.
+
+The extra path fields cost 166–167 characters in compactly reserialized
+start results for the four cross-project suites. Actual MCP status text
+was smaller with NXGen in the samples below. Counts sum all text blocks
+for a fresh reader with replay from zero. They measure characters, not
+model tokens.
+
+| Status sample | Original | NXGen |
+| --- | ---: | ---: |
+| Passing Go suite | 1,477 | 1,289 |
+| Failing pytest suite | 2,416 | 1,930 |
+| 50,002 lines per stream | 7,080 | 5,398 |
+| One 90,008-character event inside a section | 181,412 | 65,120 |
+
+Both found an interior match in the long event. NXGen shortened the
+preview. A reader who needs omitted text must search for it or open
+the log.
