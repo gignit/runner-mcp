@@ -314,6 +314,19 @@ exec bash -c "$7"
         self.assertEqual(Path(restarted["runRoot"]), other.parent / RUN_DIR / rid)
         self.assertIn("original", str(self.call("runner_status", runId=rid, wait=True)["stdout"]))
 
+    def test_empty_list_and_purge_do_not_initialize_a_project(self):
+        for root in (self.root, self.root / "other"):
+            exclude = root / ".git/info/exclude"
+            exclude.parent.mkdir(parents=True)
+            exclude.write_text("existing\n")
+            args = {} if root == self.root else {"cwd": str(root)}
+            self.assertEqual(self.call("runner_list", **args), [])
+            self.call("runner_purge", **args)
+            self.assertFalse((root / RUN_DIR).exists())
+            self.assertEqual(exclude.read_text(), "existing\n")
+        self.call("runner_start", cmd=self.script("print('hello')"))
+        self.assertIn(RUN_DIR, (self.root / ".git/info/exclude").read_text())
+
     def test_two_projects_share_one_run_and_read_independently(self):
         origin = self.root
         other = origin / "other"

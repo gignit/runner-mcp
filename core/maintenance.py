@@ -41,7 +41,7 @@ def cmd_purge(args: argparse.Namespace) -> int:
     if args.older_than < 0:
         raise ValueError("olderThan must be nonnegative")
     if args.run_id is None:
-        paths = sorted(root.iterdir())
+        paths = sorted(root.iterdir()) if root.exists() else []
     else:
         if not _is_runner_run_id(args.run_id):
             raise ValueError("Expected a runner UUIDv7")

@@ -42,7 +42,7 @@
   ],
   "runner_list": ["Recover runs newest first. Use limit:20 for recent history or state:running for live services. Check cwd, startedAt, endpoints and agent turn state before acting by runId.", {"name": "Regex or substring."}],
   "runner_kill": ["Stop the process group immediately. Check killed. For agents this cancels the turn and preserves a captured session for continuation.", {}],
-  "runner_purge": ["Remove completed history. Outside Git, all non-Git directories share history. Bulk deletes eligible local runs and local references, keeping remote logs. A runId deletes the completed run and its reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
+  "runner_purge": ["Remove completed history. Outside Git, all non-Git directories share history. Bulk deletes eligible local runs and references, keeping remote logs and unavailable references. A runId deletes the completed run and its reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
   "research_and_code_assistant_agent": [
     "Delegate work. Send ask to start, runId alone to poll, runId plus ask to interrupt and redirect or continue. Read finalReply.text when terminal. Use blocking:false for parallel work.",
     {

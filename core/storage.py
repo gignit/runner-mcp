@@ -41,19 +41,19 @@ def project_root(cwd: Path | None = None) -> Path:
 
 def scope_root(cwd: str | None) -> Path:
     """An explicit list/purge scope must exist before we walk its ancestors."""
-    if cwd is None:
-        return find_run_root()
-    if not cwd.strip():
+    if cwd is not None and not cwd.strip():
         raise ValueError("cwd must be an existing directory")
-    directory = Path(cwd)
+    directory = Path(cwd) if cwd is not None else Path.cwd()
     check_cwd(directory)
-    return find_run_root(directory)
+    return find_run_root(directory, create=False)
 
 
-def find_run_root(cwd: Path | None = None) -> Path:
+def find_run_root(cwd: Path | None = None, *, create: bool = True) -> Path:
     root = project_root(cwd)
     if root.is_symlink():
         raise ValueError("Refusing symlinked run root")
+    if not create:
+        return root
     root.mkdir(parents=True, exist_ok=True)
     if root != RUNNER_GLOBAL:
         _ensure_in_git_exclude(root.parent, RUNNER_DIRNAME)

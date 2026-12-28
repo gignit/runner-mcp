@@ -138,7 +138,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     project_root = scope_root(args.cwd)
     runs: list[dict[str, Any]] = []
     now = int(time.time())
-    for local in sorted(project_root.iterdir(), reverse=True):
+    entries = sorted(project_root.iterdir(), reverse=True) if project_root.exists() else []
+    for local in entries:
         row = _list_snapshot(local)
         if row is None:
             target = reference_target(local)
