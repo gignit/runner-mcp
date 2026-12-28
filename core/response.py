@@ -354,14 +354,9 @@ def _attach_turn(response, meta, terminal, turn, rdir):
     # the conversation is at a glance.
     agent_summary = meta.get("_agentSummary")
     if agent_summary:
-        response["agent"] = {
-            "runtime": agent_summary["runtime"],
-            "turn": agent_summary.get("turnCount", 1),
-        }
+        response["agent"] = agent_summary.copy()
         if meta.get("agentContextReset"):
             response["agent"]["contextReset"] = meta["agentContextReset"]
-        if agent_summary.get("sessionId"):
-            response["agent"]["backendSessionId"] = agent_summary["sessionId"]
     # Compact agent-mode view: when a sub-agent backend rendered this run,
     # replace the normal verbose stdout/stderr dump with a per-backend
     # synthesized compact view. The verbose transcript is still on disk

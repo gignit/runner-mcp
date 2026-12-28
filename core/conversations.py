@@ -387,31 +387,21 @@ def cmd_agent(args: argparse.Namespace) -> int:
             runtime, backend_session_id, getattr(args, "cwd", None) or meta.get("cwd")
         )
 
-    # Resolve the model for this turn. An explicit --model always wins and
-    # is validated against the backend's real catalog; on a continuation
-    # with no new --model, we reuse the model persisted from the turn that
-    # first set it (meta.agentModel), which was already validated when it
-    # was introduced. No model anywhere => the backend's configured default.
-    #
-    # Model switching is operator-driven, not agent-driven: the dispatch
-    # tool only forwards a model the caller explicitly passed. When an
-    # invalid one comes through we refuse the turn (before any spawn) and
-    # return the exact valid list so the caller can correct it.
+    # Only an explicit override changes the selected model. Apply the
+    # module's local policy before interrupting an active turn. Remote
+    # accounts and catalogs belong to the destination CLI.
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         requested_model = requested_model.strip() or None
     if alias is None and requested_model is not None:
         is_valid, valid_models = runtime.validate_model(requested_model)
         if not is_valid:
-            model_list = "\n".join(valid_models) if valid_models else "(none found)"
             print(
                 json.dumps(
                     {
                         "error": (
-                            "Invalid model, only specify a model if the operator has "
-                            "requested specific tasks to use a model other than the "
-                            "default. These are the valid models to choose from: \n"
-                            f"{model_list}"
+                            f"Invalid model for {runtime_name}. Only override at operator request. "
+                            "Use listModels with this agent to check its catalog."
                         ),
                         "invalidModel": requested_model,
                         "validModels": valid_models,

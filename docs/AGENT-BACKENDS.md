@@ -98,7 +98,7 @@ arguments into shell text inside `turn_args`. Runner quotes them at launch.
 | OpenCode | `run --format json`, `-s`, `-m`. Validate `provider/model` using `models <provider>`. | `ses_…`, `OPENCODE_DB` or XDG SQLite, `session_v2` then `session`. A readable miss rejects adoption. With no readable table OpenCode verifies in the caller's directory. Wrong cwd can silence events. | Last stop step, final step text, tool counts across the turn. |
 | Claude | Print mode, verbose stream JSON, `--resume`, `--model`. Initialization returns advisory aliases. Windows npm can need Node plus a script. | UUID in the project JSONL under `CLAUDE_CONFIG_DIR` or `~/.claude`. Read the stored cwd. | Messages result, assistant fallback, tool results and cache-aware usage. |
 | Codex | `exec --json`, global flags before `resume`, trailing `-`. Exclude hidden slugs from `debug models`. | UUID verified against rollout metadata in active and archived `CODEX_HOME` stores. | `turn.completed` and last agent message. Distinguish failed turns from tracing logs. |
-| Copilot | JSON, streaming off, stdin alone, `--resume=ID`. Advisory `auto` plus account model IDs. | UUID in `session.start` or top-level `result`. Verify the first record of `COPILOT_HOME/session-state/<id>/events.jsonl`. | `result.exitCode` and last assistant answer without tool requests. No invented token count. |
+| Copilot | JSON, streaming off, stdin alone, `--resume=ID`, `--model=ID`. SDK `models.list` returns account chat models. Fall back to `auto` for discovery only. | UUID in `session.start` or top-level `result`. Verify the first record of `COPILOT_HOME/session-state/<id>/events.jsonl`. | `result.exitCode` and last assistant answer without tool requests. No invented token count. |
 | Grok | Headless `-p`, verbatim stdin, `streaming-messages-json`, `--resume`. Parse choices from `grok models`. | UUID from `session_id`. Verify `info.id` and read `info.cwd` in `GROK_HOME/sessions/*/<id>/summary.json`. | Messages result including error subtypes, `errors` and inline server tool results. |
 
 ## Integration checks
@@ -108,6 +108,11 @@ arguments into shell text inside `turn_args`. Runner quotes them at launch.
    `$SID` and `$REPLY`. Include one tool, a final answer and an error
    containing `fixture failure`. Add provider-specific tests for session
    stores, model policy, malformed input and edge cases.
+   Supply two valid IDs in `models` and the exact argument tokens in
+   `modelArgs`, using `$MODEL` for the ID. If validation runs a CLI probe,
+   include its `probeArgs` and `probeOutput`. Check model selection against
+   native events when testing live. Runner's `agent.model` records the
+   requested value even when the CLI resolves an alias or rejects it.
 2. Run `make check`. The registry drives contract and stdio tests. Check
    diagnostics, MCP choices and model listing, first ask, poll, reconnect,
    continuation, immediate steering, current-turn search, previous turns,

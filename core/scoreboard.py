@@ -29,7 +29,7 @@ from .storage import (
     update_run,
 )
 
-_LIST_CACHE_VERSION = 5
+_LIST_CACHE_VERSION = 6
 
 
 def _list_cache_key(d: Path, generation: str) -> dict[str, Any]:
@@ -250,13 +250,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             entry["failedSections"] = failed
         agent_summary = meta.get("_agentSummary")
         if agent_summary:
-            agent_entry: dict[str, Any] = {
-                "runtime": agent_summary["runtime"],
-                "turn": agent_summary.get("turnCount", 1),
-            }
-            if agent_summary.get("sessionId"):
-                agent_entry["backendSessionId"] = agent_summary["sessionId"]
-            entry["agent"] = agent_entry
+            entry["agent"] = agent_summary.copy()
 
         if turn is not None:
             entry.setdefault("agent", {"runtime": meta["agentRuntime"]})["turnState"] = turn["turnState"]

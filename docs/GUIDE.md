@@ -33,6 +33,7 @@ Run `go test -v ./...` or `python -m pytest -v` directly for named tests. Runner
 
 Use `research_and_code_assistant_agent` with `ask`. Omit `agent` to use `agents.default` for new conversations. Use `listModels:true` for model guidance. Delegated agents can act without confirmation. Use trusted projects. For parallel work, partition files, dispatch with `blocking:false` and poll each `runId` alone.
 
+- Set `model` only at operator request. The override appears in `agent.model` and persists until another ask changes it.
 - Read `finalReply.text`. For agents, `terminal` and `result` follow `agent.turnState` (complete, interrupted or failed). The process may still be shutting down. A complete reply needs no further poll. Check `runner_list` for `processLingering` or `stalled` and `idleSec`.
 - A new `ask` with `runId` immediately interrupts the active turn. If no provider session ID was captured, `agent.contextReset` warns that the replacement starts without prior memory. To stop without redirecting, use `runner_kill`. Resume an interrupted session with a fresh ask. Restate important file locations after context compaction.
 - To adopt an external session, pass its native ID as `runId` with `ask`. Specify the backend if ambiguous. The session's own project takes precedence.

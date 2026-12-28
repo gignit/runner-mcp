@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from core.config import agent_executable
 
 from .common import (
     _current_turn_byte_bounds,
+    _exe,
     renderer,
     _summarize_tool_input,
     _tool_one_liner,
@@ -18,11 +20,31 @@ from .common import (
 )
 from .common import uuid_session_id as looks_like_session_id
 
-MODELS_NOTE = "Copilot accepts --model IDs directly. Use /model in Copilot for account-specific choices."
+MODELS_NOTE = "Copilot CLI account catalog. Only auto is shown if discovery is unavailable. Check /model in Copilot."
 
 
 def available_models() -> list[dict]:
-    return [{"model": "auto", "description": "Let Copilot select a model"}]
+    """Ask the CLI's SDK server for chat models without creating a session."""
+    models = {"auto": {"model": "auto", "description": "Let Copilot select a model"}}
+    request = b'{"jsonrpc":"2.0","id":1,"method":"models.list","params":{}}'
+    try:
+        proc = subprocess.run(
+            [_exe(command()[0]), "--headless", "--stdio"],
+            input=b"Content-Length: %d\r\n\r\n" % len(request) + request,
+            capture_output=True, timeout=10, check=True,
+        )
+        # A single Content-Length framed JSON-RPC response, then EOF.
+        reply = json.loads(proc.stdout.partition(b"\r\n\r\n")[2])
+        catalog = reply["result"]["models"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return list(models.values())
+    for item in catalog if isinstance(catalog, list) else []:
+        slug = item.get("id") if isinstance(item, dict) else None
+        if isinstance(slug, str) and slug and slug not in models:
+            models[slug] = {"model": slug}
+            if isinstance(item.get("name"), str):
+                models[slug]["description"] = item["name"]
+    return list(models.values())
 
 
 def validate_model(model: str) -> tuple[bool, list[str]]:

@@ -1,4 +1,8 @@
 {
+  "models": ["test/model-one", "test/model-two"],
+  "modelArgs": ["-m", "$MODEL"],
+  "probeArgs": ["models", "test"],
+  "probeOutput": "test/model-one\ntest/model-two",
   "flags": ["run", "--format", "json"],
   "session": "ses_fixture",
   "progress": [

@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,6 +26,27 @@ class CopilotTests(unittest.TestCase):
         event = {"type": kind, **(data if kind == "result" else {"data": data})}
         with self.log.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(event) + "\n")
+
+    @patch("lib.agents.copilot.subprocess.run")
+    def test_model_discovery_uses_account_chat_models(self, run):
+        result = {
+            "models": [{"id": "auto"}, {"id": "custom", "name": "Custom"}, None],
+            "decisionModels": [{"id": "decision-only"}],
+        }
+        body = json.dumps(dict(jsonrpc="2.0", id=1, result=result)).encode()
+        run.return_value.stdout = b"Content-Length: %d\r\n\r\n" % len(body) + body
+        with patch.object(copilot, "command", return_value=["/fixture/copilot"]):
+            models = copilot.available_models()
+        self.assertEqual([m["model"] for m in models], ["auto", "custom"])
+        self.assertEqual(run.call_args.args[0], ["/fixture/copilot", "--headless", "--stdio"])
+        header, body = run.call_args.kwargs["input"].split(b"\r\n\r\n")
+        self.assertEqual(header, b"Content-Length: %d" % len(body))
+        self.assertEqual(json.loads(body)["method"], "models.list")
+        run.return_value.stdout = b"Unsupported flag"
+        self.assertEqual(copilot.available_models(), models[:1])
+        run.side_effect = subprocess.TimeoutExpired("copilot", 10)
+        self.assertEqual(copilot.available_models(), models[:1])
+        self.assertTrue(copilot.validate_model("custom")[0])
 
     def test_progress_and_turn_boundaries(self):
         self.assertIsNone(copilot.compact_view(self.root, terminal=True)["interrupted"])

@@ -519,8 +519,21 @@ on that backend.
 Each must be installed and authenticated. Model overrides use each
 backend's own naming (`provider/model` for opencode, an alias/id for
 claude, a slug for codex, a model ID or `auto` for Copilot, or an ID from `grok models`).
-`listModels: true` reports catalog coverage. For Copilot it lists `auto`,
-and the CLI's `/model` command shows your account's choices. Claude runs
+Use `{"agent":"claude","listModels":true}` to discover choices for one
+backend. For example, when the operator requests Haiku, send
+`{"agent":"claude","model":"haiku","ask":"Review the test plan."}`.
+Follow up with `runId` and `ask` to keep that choice. Include a different
+`model` with the next ask to switch within the same conversation. With no
+override, the CLI controls its default. Replies, status and list report
+the selected override in `agent.model`. Aliases and `auto` may resolve to
+different underlying models.
+
+Copilot queries the signed-in CLI's chat model catalog. If only `auto`
+appears, check `/model` in Copilot. Some accounts only allow automatic
+selection and some CLI versions lack catalog discovery. An unavailable
+named model can fail at the provider.
+
+Claude runs
 unattended with `--dangerously-skip-permissions` and can discover the
 MCP servers configured for the CLI. Codex runs with `--dangerously-bypass-approvals-and-sandbox`. Copilot runs
 with `--allow-all-tools`. Grok runs with `--always-approve` and needs a CLI

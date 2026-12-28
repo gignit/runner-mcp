@@ -4,7 +4,7 @@
     "opencode": "OpenCode uses provider/model names.",
     "claude": "Claude Code uses streaming JSON and accepts aliases or model IDs.",
     "codex": "Codex uses codex exec and accepts model slugs from listModels.",
-    "copilot": "GitHub Copilot CLI accepts model IDs or auto. Use /model in Copilot for account-specific choices.",
+    "copilot": "GitHub Copilot uses account model IDs or auto.",
     "grok": "Grok Build uses model IDs from listModels."
   }
 }

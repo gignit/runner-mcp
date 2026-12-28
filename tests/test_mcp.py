@@ -1327,6 +1327,7 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
             with self.subTest(agent=name):
                 fixture = json.loads((Path(__file__).parent / "agents" / (name + ".json")).read_text())
                 sid = fixture["session"]
+                initial_model, switched_model = fixture["models"]
                 cli = self.root / ("provider's fixture " + name)
                 self.config.write_text(json.dumps({"agents": {"executables": {name: str(cli)}}}))
                 cli.write_text(
@@ -1336,9 +1337,16 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
 import sys, json, os
 from pathlib import Path
 args = sys.argv[1:]
+if args == fixture.get("probeArgs"):
+    print(fixture["probeOutput"])
+    sys.exit(0)
 assert all("fixture first" not in a and "fixture again" not in a for a in args)
 prompt = sys.stdin.read()
 assert "fixture" in prompt
+switched = prompt.endswith(("fixture hold", "fixture redirected"))
+model = fixture["models"][1 if switched else 0]
+flags = [arg.replace("$MODEL", model) for arg in fixture["modelArgs"]]
+assert any(args[i:i+len(flags)] == flags for i in range(len(args))), (args, flags)
 expected = Path(sys.argv[0]).parent
 if "ssh fixture" in prompt:
     assert prompt.endswith(os.environ["EXPECTED_PROMPT"]), repr(prompt)
@@ -1360,7 +1368,10 @@ for event in fixture["success"]:
 """
                 )
                 cli.chmod(0o755)
-                first = self.call(AGENT, agent=name, ask="fixture first", cwd="workspace", blocking=False)
+                first = self.call(
+                    AGENT, agent=name, model=initial_model, ask="fixture first", cwd="workspace", blocking=False
+                )
+                self.assertEqual(first["agent"]["model"], initial_model)
                 rid = first["runId"]
                 self.assertEqual(first["name"], f"{name}-agent")
                 self.assertEqual(Path(first["runRoot"]), workspace / RUN_DIR / rid)
@@ -1370,7 +1381,9 @@ for event in fixture["success"]:
                     row for row in self.call("runner_list", cwd=str(workspace)) if row["runId"] == rid
                 )
                 self.assertNotIn("remoteSession", local)
+                self.assertEqual(local["agent"]["model"], initial_model)
                 reply = self.call(AGENT, runId=rid)
+                self.assertEqual(reply["agent"]["model"], initial_model)
                 self.assertEqual(reply.get("finalReply", {}).get("text"), "fresh", reply)
                 self.assertEqual(reply["agent"]["backendSessionId"], sid)
                 # A new client without the global index can find the run locally.
@@ -1381,19 +1394,25 @@ for event in fixture["success"]:
                 again = self.call(AGENT, runId=rid, ask="fixture again", cwd=str(self.root))
                 self.assertEqual(again.get("finalReply", {}).get("text"), "continued", again)
                 self.assertEqual(again["agent"]["turn"], 2)
+                self.assertEqual(again["agent"]["model"], initial_model)
                 self.assertEqual(again["agent"]["backendSessionId"], sid)
                 self.assertEqual(
                     (workspace / RUN_DIR / rid / "prompts/1.md").read_text(), "fixture first"
                 )
 
                 # Steering replaces an active turn immediately, including after reconnect.
-                self.call(AGENT, runId=rid, ask="fixture hold", blocking=False, cwd=str(workspace))
+                self.call(
+                    AGENT, runId=rid, model=switched_model, ask="fixture hold", blocking=False, cwd=str(workspace)
+                )
                 self.jobs.add(rid)
                 ready = self.call("runner_wait_for", runId=rid, pattern="fixture waiting", stream="stderr")
                 self.assertEqual(ready["outcome"], "matched")
+                rejected = self.call(AGENT, runId=rid, model="/bad model", ask="invalid", allow_error=True)
+                self.assertEqual(rejected["invalidModel"], "/bad model")
                 self.assertEqual(self.call("runner_status", runId=rid, wait=False)["agent"]["turnState"], "running")
                 redirected = self.call(AGENT, runId=rid, ask="fixture redirected", cwd=str(workspace))
                 self.assertEqual(redirected["agent"]["turn"], 4)
+                self.assertEqual(redirected["agent"]["model"], switched_model)
                 self.assertEqual(redirected["finalReply"]["text"], "continued")
                 self.jobs.remove(rid)
                 self.assertEqual(self.call("runner_grep", runId=rid, pattern="fresh")["matches"], [])
@@ -1410,7 +1429,9 @@ for event in fixture["success"]:
                 ask = "ssh fixture again 🌵\n' $HOME $(exit 1) | & > \""
                 self.env["EXPECTED_PROMPT"] = ask
                 self.connect()
-                ssh_one = self.call(AGENT, agent=name, remoteHost="fixture", cwd=str(workspace), ask=ask)
+                ssh_one = self.call(
+                    AGENT, agent=name, remoteHost="fixture", cwd=str(workspace), ask=ask, model=initial_model
+                )
                 self.assertEqual(ssh_one.get("finalReply", {}).get("text"), "fresh", ssh_one)
                 remote_id = ssh_one["runId"]
                 self.assertTrue((self.root / RUN_DIR / remote_id).is_dir())
@@ -1422,6 +1443,7 @@ for event in fixture["success"]:
                 self.assertEqual(ssh_two["remote"]["alias"], "fixture")
                 self.assertEqual(ssh_two["remote"]["cwd"], str(workspace))
                 self.assertEqual(ssh_two["agent"]["backendSessionId"], sid)
+                self.assertEqual(ssh_two["agent"]["model"], initial_model)
 
     @unittest.skipUnless(os.getenv("RUNNER_LIVE_AGENTS"), "opt in to authenticated agent turns")
     def test_live_agents(self):

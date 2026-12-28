@@ -219,9 +219,8 @@ def command_tree():
     )
     p.add_argument(
         "--model",
-        help="optional provider/model override (e.g. anthropic/claude-fable-5). "
-        "Omit to use the backend's default. Only supply when the operator "
-        "explicitly requests a specific model; invalid values are refused.",
+        help="backend model ID or alias, only at operator request. "
+        "Omit to keep the conversation's selection or use the CLI default for a new session.",
     )
     p.add_argument(
         "--ask",

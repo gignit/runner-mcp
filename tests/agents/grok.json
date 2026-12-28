@@ -1,4 +1,8 @@
 {
+  "models": ["model-one", "model-two"],
+  "modelArgs": ["--model", "$MODEL"],
+  "probeArgs": ["models"],
+  "probeOutput": "* model-one (default)\n- model-two",
   "flags": ["-p", "--output-format", "streaming-messages-json", "--always-approve", "--verbatim"],
   "session": "019fa2b2-15f4-7a40-8d16-e3977765d17e",
   "progress": [

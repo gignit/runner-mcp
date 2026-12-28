@@ -39,12 +39,11 @@ def _maybe_capture_agent_session(rdir: Path, meta: dict[str, Any]) -> dict[str, 
     sid = meta.get("agentSessionId") or extract_session_id(runtime, rdir)
     if sid and not meta.get("agentSessionId"):
         meta = update_run(rdir, meta, agentSessionId=sid)
-    # Stash the rest under a transient key the response builder can read
-    # without re-parsing. NOT persisted -- recomputed each read.
-    meta_with_summary = dict(meta)
-    meta_with_summary["_agentSummary"] = {
-        "runtime": runtime_name,
-        "sessionId": meta.get("agentSessionId") or sid,
-        "turnCount": meta.get("agentTurnCount", 1),
-    }
-    return meta_with_summary
+    # Status and list share this transient view. A model here is the CLI
+    # selection (possibly an alias), not a claim about provider routing.
+    summary = {"runtime": runtime_name, "turn": meta.get("agentTurnCount", 1)}
+    if sid:
+        summary["backendSessionId"] = meta.get("agentSessionId") or sid
+    if meta.get("agentModel"):
+        summary["model"] = meta["agentModel"]
+    return {**meta, "_agentSummary": summary}
