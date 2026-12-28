@@ -248,10 +248,11 @@ nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines.
 Longer streams show the first 80 and last 80 with a gap marker.
 
 MCP previews share **64,000 characters of log text** per reply across
-both streams, runnerlog messages and embedded grep. This includes line numbers and also
-applies to section tails. When `outputTruncated` is true, long lines
+both streams, runnerlog messages, test names, assertion details and
+embedded grep. This includes line numbers and section tails.
+When `outputTruncated` is true, long lines
 show both ends with an omission marker. Short lines keep their space.
-Metadata, metric fields, test summaries and agent replies are
+Metadata, metric fields, test counts, section links and agent replies are
 separate from this budget.
 
 `runner_grep` searches complete lines and shows the area around the
@@ -314,8 +315,10 @@ Here is an abbreviated failure response.
 ```
 
 Check `tests.perTestCountsAvailable` before interpreting the counts.
-Ordinary Go output can report package success without naming individual
-tests. Run `go test -v` or `pytest -v` for per-test results. Quiet pytest
+Ordinary Go output names failures and shows their assertions, but omits
+passing tests. Runner reports package totals and sets
+`perTestCountsAvailable: false` in that case.
+Run `go test -v` or `pytest -v` for per-test results. Quiet pytest
 output can name just the failed files. Suite totals come from its final
 result line when available. Use the supplied `nextCalls` to inspect a
 failure, or `verbose: true` for the detailed event stream.

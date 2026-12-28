@@ -947,6 +947,51 @@ ERROR tests/test_b.py
             self.assertEqual(section["logTail"][-1], "E   " + reason)
             self.assertEqual(section["section"]["name"], failure["package"])
 
+    def test_plain_go_failures_keep_detail_without_inventing_pass_totals(self):
+        output = """--- FAIL: TestParent (0.00s)
+    --- FAIL: TestParent/child (0.00s)
+        red_test.go:12: child mismatch
+--- FAIL: TestCost (0.00s)
+    red_test.go:5: wrong cost
+FAIL
+FAIL example/red 0.12s
+ok example/green 0.04s
+FAIL"""
+        result = self.call("runner_start", cmd=self.script(f"print({output!r}); raise SystemExit(1)"))
+        summary = result["testSummary"]
+        self.assertFalse(summary["tests"]["perTestCountsAvailable"])
+        self.assertEqual(summary["packages"], dict(run=2, passed=1, failed=1))
+        failures = {f["test"]: f.get("detail") for f in summary["failures"]}
+        self.assertIsNone(failures["TestParent"])
+        self.assertEqual(failures["TestParent/child"], ["red_test.go:12: child mismatch"])
+        self.assertEqual(failures["TestCost"], ["red_test.go:5: wrong cost"])
+
+    def test_adapter_text_shares_the_preview_budget(self):
+        for framework, code in (
+            ("go-test", "print('--- FAIL: TestData (0.01s)'); print('    data_test.go:7:', data); "
+                        "print('FAIL example/data 0.01s')"),
+            ("pytest", "print(f'test_x.py::test_data[{data}] FAILED [100%]'); "
+                       "print('===== short test summary info ====='); "
+                       "print(f'FAILED test_x.py::test_data[{data}] - wrong data'); "
+                       "print('1 failed in 0.01s')"),
+        ):
+            with self.subTest(framework=framework):
+                cmd = self.script("data = 'a'*45000 + 'NEEDLE' + 'b'*45000\n" + code)
+                start = self.call("runner_start", cmd=cmd)
+                self.assertEqual(start["parserUsed"], framework)
+                self.assertEqual(start["result"], "failed")
+                rid = start["runId"]
+                follow = start["testSummary"]["nextCalls"][0]
+                section = self.call(follow["tool"], **follow["args"])
+                verbose = self.call("runner_status", runId=rid, verbose=True, since=0)
+                search = self.call("runner_status", runId=rid, grep="NEEDLE", grepLimit=1)
+                for response in (start, section, verbose, search):
+                    self.assertTrue(response["outputTruncated"])
+                    # Leave room for the small fixture's keys and metadata.
+                    self.assertLess(len(json.dumps(response, ensure_ascii=False)), 72000)
+                self.assertIn("NEEDLE", search["grep"]["matches"][0]["line"])
+                self.assertEqual(search["testSummary"]["nextCalls"], [follow])
+
     def test_quiet_pytest_keeps_totals_and_failure_location(self):
         output = """..Fs
 =========================== short test summary info ============================

@@ -31,12 +31,16 @@ def match_excerpt(match: re.Match[str], budget: int = PREVIEW_CHARS) -> str:
     return ("…" if start else "") + line[start:end] + ("…" if end < len(line) else "")
 
 
-def _event_messages(response: dict):
-    """Locate repeated runnerlog text in delta, section and verbose views."""
+def _preview_fields(response: dict):
+    """Include each displayed copy of log text, including test parameter IDs."""
     yield response, "fatalMsg"
     yield response.get("meta", {}), "fatalMsg"
+    for failure in response.get("testSummary", {}).get("failures", []):
+        yield failure, "test"
     for event in response.get("delta", {}).get("newEvents", []):
         yield event, "msg"
+        yield event, "test"
+        yield event.get("raw", {}), "test"
         yield event.get("raw", {}), "msg"
         yield event.get("raw", {}), "raw"
     for section in (response.get("activeSectionState", {}), response.get("section", {}),
@@ -44,6 +48,7 @@ def _event_messages(response: dict):
         yield section, "lastEvent"
         for event in section.get("events", []):
             yield event, "msg"
+            yield event, "test"
 
 
 def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None:
@@ -52,9 +57,10 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
     budget = preview_budget(args)
     fields, messages = [], []
     if getattr(args, "mcp", False):
-        fields = [(obj, key) for obj, key in _event_messages(response) if isinstance(obj.get(key), str)]
+        fields = [(obj, key) for obj, key in _preview_fields(response) if isinstance(obj.get(key), str)]
         messages = [obj[key] for obj, key in fields]
         groups.append(messages)
+        groups.extend(f["detail"] for f in response.get("testSummary", {}).get("failures", []) if "detail" in f)
     if getattr(args, "grep", None):
         # Give either side at least half when both would fill the response.
         size = sum(len(line) for group in groups for line in group)

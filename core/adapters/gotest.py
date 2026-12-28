@@ -96,6 +96,7 @@ class GoTestAdapter(OutputAdapter):
         self._last_line = 0
         # Buffered per-test results until a package line closes them
         self._tests: list[dict[str, Any]] = []
+        self._verbose = False
         # The test that owns the output currently being emitted. Set by
         # `=== RUN` and re-set by `=== NAME`/`=== CONT` (parallel tests batch
         # their buffered output under a NAME marker long after RUN).
@@ -113,7 +114,7 @@ class GoTestAdapter(OutputAdapter):
 
     def sniff(self, early_lines: list[str]) -> bool:
         for l in early_lines:
-            if _GO_TEST_RUN_RE.match(l):
+            if _GO_TEST_RUN_RE.match(l) or _GO_TEST_RESULT_RE.match(l):
                 return True
             if _GO_TEST_PKG_OK_RE.match(l) or _GO_TEST_PKG_FAIL_RE.match(l):
                 return True
@@ -127,6 +128,7 @@ class GoTestAdapter(OutputAdapter):
         self._last_line = line_no
         m = _GO_TEST_RUN_RE.match(line)
         if m:
+            self._verbose = True
             self._current_test = m.group(1)
             self._in_detail_block = False
             return events
@@ -145,6 +147,10 @@ class GoTestAdapter(OutputAdapter):
         if m:
             status_word, test_name, elapsed = m.group(1), m.group(2), float(m.group(3))
             status = {"PASS": "pass", "FAIL": "fail", "SKIP": "skip"}[status_word]
+            # Without -v, Go prints only failed tests, with their output
+            # AFTER each FAIL header. A nested header selects the subtest.
+            if not self._verbose:
+                self._current_test = test_name
             self._tests.append(
                 {
                     "name": test_name,
@@ -157,9 +163,8 @@ class GoTestAdapter(OutputAdapter):
             self._in_detail_block = False
             return events
 
-        # Assertion-block capture. Detail is accrued PER TEST, keyed by the
-        # current test name, as we encounter it (the `--- FAIL` line just
-        # records the result -- detail is already stored by then).
+        # Verbose output announces the owner before the assertion via
+        # RUN, CONT or NAME. Plain output uses the FAIL header above.
         #
         # A block opens on a `file.go:NN:` header line and continues through
         # the indented continuation lines that follow (testify's
@@ -237,7 +242,7 @@ class GoTestAdapter(OutputAdapter):
         reason: str | None = None,
     ) -> list[ParsedEvent]:
         out: list[ParsedEvent] = []
-        # Assertion lines precede the FAIL result. Keep the full range since
+        # Assertion lines can precede or follow FAIL. Keep the full range since
         # the last package summary so logRef and section tails include them.
         start_line = self._start_line
         self._start_line = line_no + 1
@@ -309,7 +314,7 @@ class GoTestAdapter(OutputAdapter):
             "section": pkg,
             "elapsedSec": elapsed,
         }
-        if self._tests:
+        if self._verbose and self._tests:
             metric_payload["testsPass"] = passed
             metric_payload["testsFail"] = failed
             metric_payload["testsSkip"] = skipped
@@ -338,6 +343,7 @@ class GoTestAdapter(OutputAdapter):
 
         # Reset state for next package
         self._tests = []
+        self._verbose = False
         self._current_test = None
         self._in_detail_block = False
         self._fail_details = {}
