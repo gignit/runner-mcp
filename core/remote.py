@@ -8,6 +8,7 @@ import subprocess
 
 from .config import remote_host
 from .identity import PREFIX
+from . import powershell
 
 
 def _ssh(host: dict, script: str) -> list[str]:
@@ -53,7 +54,7 @@ def argv(host: dict, generation: str, command: str, *, agent=False) -> list[str]
         body += ' <&0 & child=$!; wait "$child"'
         return _ssh(host, "exec bash -c " + shlex.quote(body))
 
-    script = _header(marker)
+    script = _header(marker) + powershell.INIT
     if cwd:
         script += f"Set-Location -LiteralPath {_literal(cwd)} -ErrorAction Stop\n"
     if agent:
@@ -65,7 +66,7 @@ def argv(host: dict, generation: str, command: str, *, agent=False) -> list[str]
         script += "$p.Arguments=" + _literal('/d /s /c "' + command + '"') + "\n"
         script += "$child=[Diagnostics.Process]::Start($p)\n$child.WaitForExit()\nexit $child.ExitCode"
     else:
-        script += command + "\nif (!$?) { if ($LASTEXITCODE) {exit $LASTEXITCODE}; exit 1 }"
+        script += command + powershell.EXIT
     return _ssh(host, _powershell(shell, script))
 
 

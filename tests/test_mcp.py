@@ -586,6 +586,8 @@ raise SystemExit(7)
         self.assertIn("native-path-ok", str(run["stdout"]))
         meta = self.call("runner_status", runId=run["runId"], verbose=True)["meta"]
         self.assertEqual(meta["shell"], expected)
+        unicode_run = self.call("runner_start", cmd="Write-Output 'tést 最後'")
+        self.assertIn("tést 最後", str(unicode_run["stdout"]))
         refused = self.call("runner_start", cmd="Get-Item . | Select-Object Name", allow_error=True)
         self.assertFalse(refused["executed"])
         failure = self.call("runner_start", cmd="cmd.exe /d /c exit 37", bypassSanityFilter=True)

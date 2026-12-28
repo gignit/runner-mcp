@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from .capture import pump_pipe
+from . import powershell
 
 # -----------------------------------------------------------------------------
 # Win32 API
@@ -278,8 +279,7 @@ def shell_argv(kind: str, exe: str, cmd: str) -> list[str] | str:
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            # -Command normally collapses every native nonzero status to 1.
-            cmd + "\nif (!$?) { if ($LASTEXITCODE) {exit $LASTEXITCODE}; exit 1 }",
+            powershell.INIT + cmd + powershell.EXIT,
         ]
     # cmd.exe parses its own command line; hand it over verbatim.
     return f'"{exe}" /d /s /c "{cmd}"'
