@@ -701,7 +701,6 @@ else:
         hit = self.call("runner_grep", runId=rid, pattern="^READY$")["matches"][0]
         self.assertEqual(match["match"]["lineNo"], hit["lineNo"])
 
-    @unittest.skipIf(os.name == "nt", "POSIX cat fixture")
     def test_partial_suites_never_pass_and_retain_failures(self):
         for output, failed in (
             ("ok   one  0.11s\n=== RUN   TestNotDone", False),
@@ -745,8 +744,7 @@ FAILED test_x.py::test_b - assert 2 == 1
         }
         for parser, output in cases.items():
             with self.subTest(parser=parser):
-                (self.root / "fixture.log").write_text(output)
-                data = self.call("runner_start", cmd="cat fixture.log")
+                data = self.call("runner_start", cmd=self.script(f"print({output!r})"))
                 self.assertEqual(data["parserUsed"], parser)
                 summary = data["testSummary"]
                 self.assertEqual(summary["status"], "failed")
@@ -1031,6 +1029,9 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
             "runner_start", cmd=self.script("print('ok   example/test  0.005s')"), parser="go-test"
         )
         self.assertEqual(data.get("parserUsed"), "go-test", data)
+        self.assertEqual(data["testSummary"]["status"], "packages_ok")
+        self.assertNotIn("stdout", data)
+        self.assertEqual(data["delta"]["newEvents"], [])
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixtures")
     def test_every_backend_through_mcp(self):
