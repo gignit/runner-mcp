@@ -356,10 +356,12 @@ Longer streams show the first 80 and last 80 with a gap marker.
 MCP previews share **up to 64,000 characters of log text** per reply across
 both streams, runnerlog messages, test names, assertion details and
 embedded grep. This includes line numbers, section failure reasons,
-section tails and stderr returned when a readiness wait ends on exit.
+section tails, agent diagnostic text, tool summaries and stderr returned
+when a readiness wait ends on exit. Agent views show the five most recent
+backend diagnostics and count earlier ones in `backendErrorsOmitted`.
 When `outputTruncated` is true, long lines
 show both ends with an omission marker. Short lines keep their space.
-Metadata, metric fields, test counts, section links and agent replies are
+Metadata, metric fields, test counts, section links and `finalReply.text` are
 separate from this budget.
 
 `runner_grep` searches complete lines and shows the area around the

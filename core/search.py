@@ -35,6 +35,9 @@ def _preview_fields(response: dict):
     """Include each displayed copy of log text, including test parameter IDs."""
     yield response, "fatalMsg"
     yield response.get("meta", {}), "fatalMsg"
+    agent = response.get("agent") or {}
+    yield agent, "interruptReason"
+    yield agent.get("currentActivity") or {}, "description"
     for failure in response.get("testSummary", {}).get("failures", []):
         yield failure, "test"
         yield failure, "reason"
@@ -80,6 +83,13 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace, *, turn
     fields, messages = [], []
     if getattr(args, "mcp", False):
         compact_endpoints(response)
+        # Keep the requested answer complete. Diagnostic streams and tool
+        # descriptions are log previews even on a successful turn.
+        for obj in (response.get("agent", {}), response.get("finalReply", {})):
+            if len(obj.get("backendErrors", [])) > 5:
+                obj["backendErrorsOmitted"] = len(obj["backendErrors"]) - 5
+                obj["backendErrors"] = obj["backendErrors"][-5:]
+            groups.extend(obj[key] for key in ("backendErrors", "recentToolCalls") if key in obj)
         fields = [(obj, key) for obj, key in _preview_fields(response) if isinstance(obj.get(key), str)]
         messages = [obj[key] for obj, key in fields]
         groups.append(messages)

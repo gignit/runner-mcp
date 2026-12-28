@@ -134,6 +134,17 @@ class TransactionTests(unittest.TestCase):
         self.assertTrue(lines[0].endswith("!"))
         self.assertEqual(lines[1], "x" * 1000)
 
+    def test_agent_diagnostics_share_the_budget_and_leave_the_answer_intact(self):
+        answer = "A" * 70000
+        reply = dict(text=answer, backendErrors=[str(i) for i in range(10)], recentToolCalls=["B" * 90000])
+        data = dict(finalReply=reply)
+        search.finish_preview(data, self.path, argparse.Namespace(mcp=True, preview_chars=32000))
+        self.assertEqual(reply["text"], answer)
+        self.assertEqual(reply["backendErrors"], ["5", "6", "7", "8", "9"])
+        self.assertEqual(reply["backendErrorsOmitted"], 5)
+        self.assertTrue(data["outputTruncated"])
+        self.assertEqual(len(reply["recentToolCalls"][0]), 31995)
+
     def test_grep_exact_fit_preserves_last_short_match(self):
         (self.path / "stdout.log").write_text("a" * 63998 + "\nab\n")
         result = search._run_grep(self.path, "a")

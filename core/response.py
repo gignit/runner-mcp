@@ -455,13 +455,7 @@ def _attach_turn(response, meta, terminal, turn, rdir):
                 if pg.get("lastReason"):
                     response["agent"]["lastReason"] = pg["lastReason"]
 
-            # INTERRUPTED: the wrapping process exited but the turn never
-            # reached reason=stop, and the NDJSON has a backend error event
-            # (rate limit, API outage, etc.). Surface it explicitly so the
-            # caller doesn't see "terminal but no reply" and poll-bomb.
-            # The hint tells them to dispatch 'continue' on the same runId
-            # -- opencode preserves session state across LLM errors so the
-            # sub-agent picks up where it left off.
+            # A provider can fail before creating a resumable session.
             interrupted = agent_compact.get("interrupted")
             if interrupted:
                 response["agent"]["interrupted"] = True
@@ -470,15 +464,15 @@ def _attach_turn(response, meta, terminal, turn, rdir):
                     response["agent"]["interruptCode"] = interrupted["code"]
                 if interrupted.get("kind"):
                     response["agent"]["interruptKind"] = interrupted["kind"]
-                response["followUp"] = (
-                    f"Sub-agent turn was interrupted by a backend error "
-                    f"({interrupted.get('reason')!r}, code={interrupted.get('code')!r}). "
-                    f"The conversation state is preserved. To resume, dispatch "
-                    f"another turn on the SAME runId with ask='continue' (or "
-                    f"any follow-up prompt) -- the sub-agent will pick up "
-                    f"where it left off. Do NOT poll for this turn's reply; "
-                    f"there isn't one."
-                )
+                if agent_block.get("backendSessionId"):
+                    response["followUp"] = (
+                        "After resolving the error, use the same runId with ask='continue' or a new prompt."
+                    )
+                else:
+                    response["followUp"] = (
+                        "No backend session ID was captured. After resolving the error, "
+                        "resend the full task with the same runId."
+                    )
                 # `result` is already "interrupted" (see _TURN_RESULT), so
                 # the caller's checks for `result === "success"` don't
                 # fire on an incomplete turn.

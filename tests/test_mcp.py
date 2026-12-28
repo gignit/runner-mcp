@@ -796,6 +796,27 @@ else:
         self.assertEqual(reply["agent"]["turn"], 2)
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_agent_error_before_session_is_bounded_and_recoverable(self):
+        self.close()
+        provider = self.root / "early-error"
+        provider.write_text(
+            f"#!{sys.executable}\n"
+            "import json\n"
+            "print(json.dumps(dict(type='result', is_error=True, result='start'+'x'*100000+'end')))\n"
+        )
+        provider.chmod(0o755)
+        self.env["RUNNER_MCP_CLAUDE_BIN"] = str(provider)
+        self.connect()
+        result = self.call(AGENT, agent="claude", ask="probe")
+        self.assertEqual(result["result"], "interrupted")
+        self.assertTrue(result["outputTruncated"])
+        self.assertLessEqual(len(result["agent"]["interruptReason"]), 64000)
+        self.assertIn("resend the full task", result["followUp"])
+        self.assertLess(len(result["followUp"]), 200)
+        self.assertNotIn("backendSessionId", result["agent"])
+        self.assertIn("x" * 100000, (Path(result["runRoot"]) / "stderr.log").read_text())
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_claude_catalog_and_nonzero_exit(self):
         self.close()
         provider = self.root / "custom claude"
