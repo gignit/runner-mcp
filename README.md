@@ -31,36 +31,20 @@ make install
 On Windows, use `.\build.ps1 -Install`. Commands default to PowerShell. Agent sessions require Git Bash.
 See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
-### Side-by-side development install
+### Upgrading an existing Runner
 
-This checkout's [INSTALL_PREFIX](INSTALL_PREFIX) contains `runner2`.
-`make install` and `build.ps1 -Install` read it and save the name with
-the installed payload. Published installers and uninstalled source tests
-default to `runner`. For standalone installers pass `RUNNER_MCP_PREFIX`
-or use `-Prefix` in PowerShell. Use a lowercase letter followed by up to
-19 lowercase letters or digits.
+The default [INSTALL_PREFIX](INSTALL_PREFIX) is `runner`. Run the same
+install command as for a fresh install. Leave the existing installation
+in place. Make sure the agent CLIs are on PATH so the installer can
+update their user registrations from `mcp/dist/index.js` to
+`core/server.py`. Restart each client after installing.
 
-| Surface | Original | NXGen comparison |
-|---|---|---|
-| MCP server and example tool | `runner`, `runner_start` | `runner2`, `runner2_start` |
-| Agent tool | `research_and_code_assistant_agent` | `runner2_research_and_code_assistant_agent` |
-| Terminal and event CLI | `runner-cli`, `runnerlog` | `runner2-cli`, `runner2log` |
-| Git project | `.runner/` | `.runner2/` |
-| Data directory | `runner-mcp` | `runner2-mcp` |
-| Guide | `runner://guide` | `runner2://guide` |
-
-NXGen also isolates its index and non-Git runs under the corresponding
-XDG state directory. Each install adds its own project folder to Git's
-local exclude file on use. The Bash function names, Python module and
-`::run::` event format stay the same. Get paths from `runner2_helpers`.
-Use the matching tool names in the examples below.
-
-To remove only the comparison install, preview with
-`RUNNER_MCP_PREFIX=runner2 sh install.sh --uninstall` and add `--yes`
-to confirm. On Windows use `.\install.ps1 -Prefix runner2 -Uninstall`
-and add `-Yes`. Keep `INSTALL_PREFIX` set to `runner2` until a switch
-is explicitly approved. Changing the prefix does not
-move existing jobs. Restart the client after changing registrations.
+The installer retains the original Node installation and its index in a
+sibling directory named `runner-mcp.previous.*`. It prints the exact path.
+Existing project logs stay in `.runner/`. The new server uses its own
+index and only manages runs created with the new format. An optional
+`runner2` comparison installation, its settings and its `.runner2/`
+history stay separate.
 
 ### Standard installation
 
@@ -84,6 +68,21 @@ Rerun the installer if you remove the recorded interpreter. Preview removal
 with `sh install.sh --uninstall` or `.\install.ps1 -Uninstall`. Add `--yes`
 or `-Yes` respectively to remove the managed install. Logs and state remain.
 
+### Optional side-by-side install
+
+For a separate development install, change `INSTALL_PREFIX` before running
+`make install` or `build.ps1 -Install`. Standalone installers accept
+`RUNNER_MCP_PREFIX` on Unix or `-Prefix` on Windows. Use a lowercase letter
+followed by up to 19 lowercase letters or digits. For example, `runner2`
+gives you `runner2_start`, `runner2_research_and_code_assistant_agent`,
+`runner2-cli`, `runner2log`, `runner2://guide` and `.runner2/`.
+Use `runner2_helpers` for paths. Changing the prefix does not move jobs.
+
+To remove only that install, preview with
+`RUNNER_MCP_PREFIX=runner2 sh install.sh --uninstall` and add `--yes`
+to confirm. On Windows use `.\install.ps1 -Prefix runner2 -Uninstall`
+and add `-Yes`.
+
 ## Packaging a release
 
 `make package` checks the checkout and builds macOS, Linux and Windows
@@ -94,7 +93,6 @@ to a different commit or an existing release stops publication.
 
 ## Settings and SSH hosts
 
-The comparison install reads `~/.config/runner2-mcp/config.json`. Standard
 Runner uses `~/.config/runner-mcp/config.json`. On Windows, `~` is the user
 profile. `XDG_CONFIG_HOME` replaces `~/.config` and `RUNNER_MCP_CONFIG`
 overrides the entire path. Edits apply on the next request. The file
@@ -144,9 +142,7 @@ an active turn. Local paths apply to dispatch and model discovery.
 SSH launches use the backend installed on the destination. Installer
 registration still detects CLIs independently on PATH.
 
-Run `make doctor` for source checkout diagnostics. To inspect the comparison
-install on macOS with default install paths, run
-`python3 ~/.local/share/runner2-mcp/core/runner_core.py diagnostics`.
+Run `make doctor` for source checkout diagnostics.
 Check `configPath`, `configErrors`, `defaultAgent` and `agents`.
 During an invalid edit, inspection and polling can use built-in defaults.
 SSH authorization still requires valid configuration.
@@ -167,7 +163,7 @@ against the command or backend invocation. Anchor them to match the
 whole command. These are workflow checks. A permitted agent or script
 can run other commands under your SSH account.
 
-For example, pass this to `runner2_start` in the comparison build.
+For example, pass this to `runner_start`.
 
 ```json
 {"remoteHost":"winbox","cwd":"D:/src/app","cmd":"Get-Location"}

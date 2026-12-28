@@ -5,12 +5,10 @@ to the Store alias or an older interpreter, set `$env:RUNNER_PYTHON` to the
 full path of an installed Python 3.10+ executable before building. The
 installer saves this choice without changing the system Python.
 
-The comparison build uses `runner2`, `runner2-cli.exe`, `runner2log.cmd`
-and `.runner2`. Use the corresponding prefixed tools in the examples below.
-After restarting your client, ask it to call `runner2_start` with
+After restarting your client, ask it to call `runner_start` with
 `cmd: "echo ready"`. OpenCode 2.3.2 on Windows can report an empty
 `mcp list` even when the tools work. Check the actual call and the
-`mcp.servers.runner2` entry in `opencode.json`.
+`mcp.servers.runner` entry in `opencode.json`.
 
 - Runner tries PowerShell 7, Windows PowerShell, Git Bash, then cmd. Use normal Windows paths for `cwd`, e.g. `C:/src/app`. Quote spaces. Run PowerShell scripts with `pwsh -File Tools/build.ps1` or `powershell -NoProfile -File Tools/build.ps1`. Set `shell` in the user configuration file or override it with `RUNNER_SHELL`. Choose bash, pwsh, powershell or cmd for commands. The sanity filter follows the selected executable. PowerShell invocation with `& "C:\Program Files\App\app.exe"` is allowed. Use `-File` for PowerShell scripts.
 - Agent turns always use Git Bash for prompt redirection and renderer pipelines. Install Git for Windows to run agents. A command shell override leaves agent turns on Bash.
