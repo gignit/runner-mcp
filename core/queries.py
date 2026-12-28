@@ -319,6 +319,7 @@ def cmd_wait_for(args: argparse.Namespace) -> int:
 
     if (_read_json(rdir / FILE_META) or {}).get("generation") != generation:
         raise _replaced(rdir)
+    finish_preview(response, rdir, args)
     response.update(run_context(rdir))
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0

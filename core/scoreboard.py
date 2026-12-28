@@ -10,7 +10,7 @@ from typing import Any
 from .lifecycle import _TURN_RESULT, _agent_turn_state, run_alive, synthesize_run_state
 from .logs import _count_lines
 from .parsing import _read_log_line, build_sections, parse_events
-from .search import _detect_endpoints
+from .search import _detect_endpoints, compact_endpoints
 from .session import _maybe_capture_agent_session
 from .settings import (
     AGENT_STALL_SEC,
@@ -312,5 +312,9 @@ def cmd_list(args: argparse.Namespace) -> int:
     if args.limit:
         runs = runs[: args.limit]
 
+    if getattr(args, "mcp", False):
+        # Compact after loading the shared cache so TUI output stays intact.
+        for entry in runs:
+            compact_endpoints(entry)
     print(json.dumps(runs, indent=2 if args.pretty else None))
     return 0

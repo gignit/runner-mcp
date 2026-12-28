@@ -37,18 +37,40 @@ def _preview_fields(response: dict):
     yield response.get("meta", {}), "fatalMsg"
     for failure in response.get("testSummary", {}).get("failures", []):
         yield failure, "test"
+        yield failure, "reason"
     for event in response.get("delta", {}).get("newEvents", []):
         yield event, "msg"
         yield event, "test"
         yield event.get("raw", {}), "test"
         yield event.get("raw", {}), "msg"
+        yield event.get("raw", {}), "reason"
         yield event.get("raw", {}), "raw"
     for section in (response.get("activeSectionState", {}), response.get("section", {}),
+                    *response.get("recentlyChangedSections", []),
                     *response.get("sections", [])):
+        yield section, "reason"
         yield section, "lastEvent"
         for event in section.get("events", []):
             yield event, "msg"
             yield event, "test"
+
+
+def compact_endpoints(response: dict) -> None:
+    """Keep service addresses useful even when a log contains a huge URL payload."""
+    endpoints = response.get("endpoints", [])
+    remaining = 2048
+    if sum(map(len, endpoints)) <= remaining:
+        return
+    addresses = []
+    for url in endpoints:
+        # Return intact origins, never a URL with a truncated path or query.
+        scheme, sep, rest = url.partition("://")
+        address = scheme + sep + re.split(r"[/?#]", rest, 1)[0]
+        if len(address) <= remaining and address not in addresses:
+            addresses.append(address)
+            remaining -= len(address)
+    response["endpoints"] = addresses
+    response["endpointsTruncated"] = True
 
 
 def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None:
@@ -57,6 +79,7 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
     budget = preview_budget(args)
     fields, messages = [], []
     if getattr(args, "mcp", False):
+        compact_endpoints(response)
         fields = [(obj, key) for obj, key in _preview_fields(response) if isinstance(obj.get(key), str)]
         messages = [obj[key] for obj, key in fields]
         groups.append(messages)

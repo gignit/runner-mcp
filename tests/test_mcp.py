@@ -798,6 +798,42 @@ FAILED test_x.py::test_b - assert 2 == 1
             self.assertEqual(data[stream][-1], "50002: end")
             self.assertEqual(data[stream + "OmittedRange"], dict(fromLine=81, toLine=49922))
 
+    def test_failed_readiness_limits_error_and_endpoint_previews(self):
+        first = self.call("runner_start", cmd=self.script(
+            'import sys\nprint("http://localhost:8080/report?data=" + "q"*81000)\n'
+            'print("ERROR " + "x"*41000 + "INSIDE" + "x"*41000 + " LAST", file=sys.stderr)\n'
+            'sys.exit(17)'
+        ))
+        rid = first["runId"]
+        failed = self.call("runner_wait_for", runId=rid, pattern="STARTED_OK")
+        self.assertEqual((failed["outcome"], failed["exitCode"]), ("exited", 17))
+        self.assertTrue(failed["outputTruncated"])
+        tail, = failed["stderrTail"]
+        self.assertLessEqual(len(tail), 64000)
+        self.assertTrue(tail.startswith("ERROR ") and tail.endswith(" LAST"))
+        hit = self.call("runner_grep", runId=rid, pattern="INSIDE")
+        self.assertIn("INSIDE", hit["matches"][0]["line"])
+        matched = self.call("runner_wait_for", runId=rid, pattern="localhost")
+        self.assertEqual(matched["outcome"], "matched")
+        for result in (first, matched, self.call("runner_status", runId=rid),
+                       self.call("runner_list")[0], self.call("runner_list")[0]):
+            self.assertEqual(result["endpoints"], ["http://localhost:8080"])
+            self.assertTrue(result["endpointsTruncated"])
+
+    def test_long_section_failure_reason_shares_preview(self):
+        cmd = self.script("""import json
+print('::run:: {"v":"section_start","name":"build"}')
+print('::run:: ' + json.dumps(dict(v="section_end", name="build", status="failed", reason="x"*81000)))
+""")
+        first = self.call("runner_start", cmd=cmd)
+        rid = first["runId"]
+        status = self.call("runner_status", runId=rid, verbose=True)
+        section = self.call("runner_section", runId=rid, name="build")
+        for reply in (first, status, section):
+            self.assertTrue(reply["outputTruncated"])
+            self.assertLessEqual(json.dumps(reply).count("x"), 64000)
+        self.assertEqual(first["result"], "failed")
+
     def test_mcp_preview_keeps_edges_and_searches_the_full_line(self):
         cmd = self.script(
             'import sys\nprint("START" + "a"*1250000 + "NEEDLE" + "b"*1250000 + "END")\n'

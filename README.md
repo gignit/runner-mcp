@@ -250,7 +250,8 @@ Longer streams show the first 80 and last 80 with a gap marker.
 
 MCP previews share **64,000 characters of log text** per reply across
 both streams, runnerlog messages, test names, assertion details and
-embedded grep. This includes line numbers and section tails.
+embedded grep. This includes line numbers, section failure reasons,
+section tails and stderr returned when a readiness wait ends on exit.
 When `outputTruncated` is true, long lines
 show both ends with an omission marker. Short lines keep their space.
 Metadata, metric fields, test counts, section links and agent replies are
@@ -497,7 +498,9 @@ patterns -- vite "Local: http://...", go "listening on :PORT" / `addr:
 ":PORT"`, express "Server running on port N", uvicorn "Uvicorn running
 on http://...", rails "Listening on http://...". Detected URLs/ports
 are surfaced in `endpoints` so the agent never has to grep "what port
-is this on?".
+is this on?". If the detected endpoints exceed 2,048 characters for a run,
+MCP returns distinct service origins and ports that fit, with
+`endpointsTruncated: true`. Search the logs for full paths and queries.
 
 ### Warning detection
 
