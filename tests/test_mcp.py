@@ -1439,14 +1439,17 @@ for event in fixture["success"]:
         for name in names:
             with self.subTest(agent=name):
                 token = str(uuid.uuid4())
-                one = self.call(AGENT, agent=name, ask=f"Remember {token}. Reply only READY. No tools.")
+                one = self.call(
+                    AGENT, agent=name,
+                    ask=f"Remember the UUID {token} for the next turn. For this turn only, reply READY. No tools.",
+                )
                 self.assertEqual(one.get("finalReply", {}).get("text"), "READY", one)
                 rid = one["runId"]
                 self.assertIn("error", self.call("runner_restart", runId=rid, allow_error=True))
                 self.close()
                 self.connect()
                 two = self.call(
-                    AGENT, runId=rid, ask="Reply only with the code from my previous message. No tools."
+                    AGENT, runId=rid, ask="Reply only with the UUID from my previous message. No tools."
                 )
                 self.assertEqual(two.get("finalReply", {}).get("text"), token, two)
                 self.assertEqual(two["agent"]["turn"], 2)
