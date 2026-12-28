@@ -328,7 +328,7 @@ def _supervise_windows(rdir: Path) -> int:
     job_name = f"Local\\{PREFIX}-mcp-{run_id}-{os.getpid()}"
     job = _win.create_own_job(job_name)
     meta = _read_json(meta_path) or {}
-    # Agent commands use the same shell as other runs for prompt redirection and renderer pipes.
+    # Use the interpreter validated before publishing the run.
     if meta.get("shellPath"):
         kind, exe = meta["shell"], meta["shellPath"]
     else:

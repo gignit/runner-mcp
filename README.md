@@ -28,7 +28,7 @@ make check
 make install
 ```
 
-On Windows, use `.\build.ps1 -Install`. Use Git Bash for agent sessions.
+On Windows, use `.\build.ps1 -Install`. Commands default to PowerShell. Agent sessions require Git Bash.
 See the [Windows guide](docs/GUIDE-WINDOWS.md) for shell and process behavior.
 
 ### Side-by-side development install

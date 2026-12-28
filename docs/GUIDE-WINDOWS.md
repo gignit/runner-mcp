@@ -12,8 +12,8 @@ After restarting your client, ask it to call `runner2_start` with
 `mcp list` even when the tools work. Check the actual call and the
 `mcp.servers.runner2` entry in `opencode.json`.
 
-- Runner tries Git Bash, PowerShell 7, Windows PowerShell, then cmd. Use normal Windows paths for `cwd`, e.g. `C:/src/app`. Quote spaces. Run PowerShell scripts with `pwsh -File Tools/build.ps1` or `powershell -NoProfile -File Tools/build.ps1`. `RUNNER_SHELL` can select pwsh, powershell or cmd. The sanity filter follows the selected executable. PowerShell invocation with `& "C:\Program Files\App\app.exe"` is allowed. Use `-File` for PowerShell scripts.
-- Use Git Bash for agent turns. Their prompt redirection and renderer pipelines use Bash syntax. Setting `RUNNER_SHELL` affects agent turns too.
+- Runner tries PowerShell 7, Windows PowerShell, Git Bash, then cmd. Use normal Windows paths for `cwd`, e.g. `C:/src/app`. Quote spaces. Run PowerShell scripts with `pwsh -File Tools/build.ps1` or `powershell -NoProfile -File Tools/build.ps1`. `RUNNER_SHELL` can select bash, pwsh, powershell or cmd for commands. The sanity filter follows the selected executable. PowerShell invocation with `& "C:\Program Files\App\app.exe"` is allowed. Use `-File` for PowerShell scripts.
+- Agent turns always use Git Bash for prompt redirection and renderer pipelines. Install Git for Windows to run agents. A command shell override leaves agent turns on Bash.
 - Check `shell`, `shellPath` and `detach` in metadata. Modes `free`, `breakaway` and `wmi` survive disconnect. In `job-bound` mode the session can end the run. Launch from an independent terminal for persistence. Explicit kill and restart use a Job Object or process-tree termination.
 - Separate stdout and stderr pipes can buffer native output. Check status during silence. Runner sets `PYTHONUNBUFFERED=1` and `COLUMNS=200`.
 - Use `runner_helpers` for Git Bash, PowerShell and Python snippets. The installer places `runnerlog.cmd` and `runner-cli.exe` under `~/.local/bin`. Restart the client after installation to pick up PATH changes. Use `RUNNER_PYTHON` inside runs to avoid Store aliases.

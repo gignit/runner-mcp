@@ -117,7 +117,7 @@ function Test-Deps {
         $missing += "python"
     }
     $bash = Find-GitBash
-    if ($bash) { Ok "Git Bash ($bash) -- runs commands" }
+    if ($bash) { Ok "Git Bash ($bash) -- runs agent turns" }
     else { Warn "Git Bash not found. Install Git for Windows for agent sessions. Other commands can use PowerShell or cmd." }
     if ($missing.Count -gt 0) { Die "missing required dependencies: $($missing -join ', ') -- install them (see fixes above) and re-run the installer." }
 }

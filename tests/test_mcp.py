@@ -524,6 +524,26 @@ raise SystemExit(7)
         self.assertNotEqual(status["state"], "starting")
         self.assertIn("launched", str(self.call("runner_status", runId=rid)["stdout"]))
 
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell")
+    def test_windows_default_command_shell(self):
+        import shutil
+
+        expected = next((s for s in ("pwsh", "powershell") if shutil.which(s)), None)
+        if not expected:
+            self.skipTest("No PowerShell installed")
+        self.close()
+        self.env.pop("RUNNER_SHELL", None)
+        self.connect()
+        script = self.root / "Tools" / "check.ps1"
+        script.parent.mkdir()
+        script.write_text("Write-Output 'native-path-ok'\n")
+        run = self.call("runner_start", cmd=r".\Tools\check.ps1")
+        self.assertIn("native-path-ok", str(run["stdout"]))
+        meta = self.call("runner_status", runId=run["runId"], verbose=True)["meta"]
+        self.assertEqual(meta["shell"], expected)
+        refused = self.call("runner_start", cmd="Get-Item . | Select-Object Name", allow_error=True)
+        self.assertFalse(refused["executed"])
+
     @unittest.skipUnless(os.name == "nt", "Windows Job Objects")
     def test_windows_job_outlives_shell(self):
         from core import runner_win

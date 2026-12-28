@@ -31,8 +31,8 @@ when os.name == "nt":
   two ptys (line buffering)     two pipes pumped by threads (ConPTY gives a
                                 process ONE console, which would merge
                                 stdout and stderr and inject VT repaints).
-  /bin/bash                     Git Bash when installed, else PowerShell or
-                                cmd. Agent pipelines use Bash syntax.
+  /bin/bash                     PowerShell first, then Git Bash or cmd.
+                                Agent pipelines require Git Bash.
                                 RUNNER_SHELL overrides the default
                                 (bash | pwsh | powershell | cmd | a path).
 
@@ -233,13 +233,20 @@ def find_git_bash() -> str | None:
     return None
 
 
-def resolve_shell() -> tuple[str, str]:
+def resolve_shell(*, agent: bool = False) -> tuple[str, str]:
     """Return (kind, exe) for the shell that runs commands.
 
-    kind is one of bash, pwsh, powershell, cmd. Default: Git Bash, then
-    PowerShell 7, then Windows PowerShell. RUNNER_SHELL picks explicitly.
+    User commands default to PowerShell so Windows paths retain backslashes.
+    Generated agent commands use Bash redirection regardless of that default.
     """
     want = os.environ.get("RUNNER_SHELL", "").strip()
+    if agent:
+        if Path(want).name.lower() in ("bash.exe", "bash") and Path(want).is_file() and not _is_wsl_bash(want):
+            return "bash", want
+        exe = find_git_bash()
+        if not exe:
+            raise ValueError("Agent turns require Git Bash. Install Git for Windows and restart the client.")
+        return "bash", exe
     if want:
         low = Path(want).name.lower().removesuffix(".exe")
         if low in ("bash", "git-bash", "sh"):
@@ -250,13 +257,13 @@ def resolve_shell() -> tuple[str, str]:
             exe = want if Path(want).is_file() else shutil.which(low)
             if exe:
                 return low, exe
-    exe = find_git_bash()
-    if exe:
-        return "bash", exe
     for kind in ("pwsh", "powershell"):
         exe = shutil.which(kind)
         if exe:
             return kind, exe
+    exe = find_git_bash()
+    if exe:
+        return "bash", exe
     return "cmd", os.environ.get("ComSpec", "cmd.exe")
 
 

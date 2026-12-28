@@ -20,7 +20,9 @@ from .settings import (
     FILE_STDERR,
     FILE_STDOUT,
     FILE_TRACKER,
+    IS_WINDOWS,
     _agents_module,
+    _win,
 )
 from .storage import (
     _atomic_write_json,
@@ -419,6 +421,9 @@ def cmd_agent(args: argparse.Namespace) -> int:
     # Resolve native session ownership before allocating its durable run directory.
     cwd = Path(agent_project_dir or getattr(args, "cwd", None) or meta.get("cwd") or ".").resolve()
     check_cwd(cwd)
+    # Validate the pipeline interpreter before interrupting an existing turn.
+    if IS_WINDOWS:
+        kind, shell = _win.resolve_shell(agent=True)
     if rdir is None:
         run_root = find_run_root(cwd)
         # Fresh conversation OR adoption (same scaffold path)
@@ -529,6 +534,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
             "agentTurnCount": turn_count,
             "agentTurnCursors": turn_cursors,
         }
+        if IS_WINDOWS:
+            new_meta.update(shell=kind, shellPath=shell)
         if context_reset:
             new_meta["agentContextReset"] = (
                 "Prior turn returned no session ID. Started fresh without provider memory."

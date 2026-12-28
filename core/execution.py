@@ -167,6 +167,13 @@ def cmd_restart(args: argparse.Namespace) -> int:
         if meta.get("agentRuntime"):
             raise ValueError("Use the agent tool with runId and ask to continue a conversation")
         check_cwd(Path(cwd))
+        if IS_WINDOWS:
+            kind, shell = _win.resolve_shell()
+            if not meta.get("bypassSanityFilter"):
+                rejection = sanity_filter(cmd, shell, Path(cwd))
+                if rejection:
+                    print(json.dumps(rejection))
+                    return 2
         killed = stop_process(meta)
         if not killed and meta.get("state") != "exited" and run_alive(meta):
             raise RuntimeError("Previous run is still finalizing")
@@ -203,6 +210,8 @@ def cmd_restart(args: argparse.Namespace) -> int:
             "previousExitCode": meta.get("exitCode"),
             "previousResult": meta.get("result"),
         }
+        if IS_WINDOWS:
+            new_meta.update(shell=kind, shellPath=shell)
         if meta.get("bypassSanityFilter"):
             new_meta["bypassSanityFilter"] = True
         if "originRunnerDir" in meta:
