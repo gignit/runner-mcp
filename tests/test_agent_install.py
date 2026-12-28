@@ -11,6 +11,35 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "core/register.py"
 
 
+class EditorTests(unittest.TestCase):
+    def test_cursor_global_config_and_legacy_cleanup(self):
+        from unittest.mock import patch
+        from core import register
+
+        with tempfile.TemporaryDirectory() as td, patch.object(register, "HOME", Path(td)):
+            profiles = Path(td) / "profiles"
+            path = Path(td) / ".cursor/mcp.json"
+            legacy = profiles / "Cursor/User/mcp.json"
+            register.register_cursor(profiles, False)
+            self.assertFalse(path.exists())
+            register.edit_config(legacy, "servers", False)
+            expected = dict(command=register.PYTHON, args=[register.ENTRY])
+            for _ in range(2):
+                register.register_cursor(profiles, False)
+                self.assertEqual(json.loads(path.read_bytes()), {"mcpServers": {register.PREFIX: expected}})
+                self.assertEqual(json.loads(legacy.read_bytes()), {"servers": {}})
+            register.register_cursor(profiles, True)
+            self.assertEqual(json.loads(path.read_bytes()), {"mcpServers": {}})
+            custom = {"mcpServers": {register.PREFIX: {"command": "my-runner"}}}
+            path.write_text(json.dumps(custom))
+            old = {"servers": {register.PREFIX: dict(expected, type="stdio", env={"TEST": "1"})}}
+            legacy.write_text(json.dumps(old))
+            for remove in (False, True):
+                register.register_cursor(profiles, remove)
+                self.assertEqual(json.loads(path.read_bytes()), custom)
+                self.assertEqual(json.loads(legacy.read_bytes()), old)
+
+
 class OpenCodeTests(unittest.TestCase):
     def test_v2_install_upgrade_and_remove(self):
         from unittest.mock import patch

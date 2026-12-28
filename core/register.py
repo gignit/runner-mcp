@@ -163,6 +163,8 @@ def edit_config(path, key, remove, *, opencode=False, nested=False):
             else:
                 updated.setdefault("enabled", True)
                 updated.setdefault("timeout", 600000)
+        elif key == "mcpServers":
+            updated.update(command=PYTHON, args=[ENTRY])
         else:
             updated.update(type="stdio", command=PYTHON, args=[ENTRY])
         if entry == updated and not migrated:
@@ -177,6 +179,22 @@ def edit_config(path, key, remove, *, opencode=False, nested=False):
     finally:
         Path(f.name).unlink(missing_ok=True)
     print(f"Updated {path}")
+
+
+def register_cursor(profiles, remove):
+    folder = HOME / ".cursor"
+    legacy = profiles / "Cursor/User/mcp.json"
+    if not folder.is_dir() and not legacy.parent.is_dir():
+        return
+    edit_config(folder / "mcp.json", "mcpServers", remove)
+    # Earlier installers wrote a VS Code stanza. Only clean up our exact
+    # generated shape, never a user's modified command or environment.
+    if legacy.is_file():
+        data = json.loads(legacy.read_text(encoding="utf-8-sig"))
+        entry = data.get("servers", {}).get(PREFIX, {})
+        if (set(entry) == {"type", "command", "args"} and entry["type"] == "stdio"
+                and entry["args"] == [ENTRY] and entry["command"] == PYTHON):
+            edit_config(legacy, "servers", True)
 
 
 def register_cli(name, exe, remove):
@@ -249,7 +267,10 @@ def main(remove):
     errors = []
     for name in ("opencode", "claude", "codex", "copilot", "grok", "Code", "Code - Insiders", "Cursor"):
         try:
-            if name in ("Code", "Code - Insiders", "Cursor"):
+            if name == "Cursor":
+                register_cursor(profiles, remove)
+                continue
+            if name in ("Code", "Code - Insiders"):
                 folder = profiles / name / "User"
                 if folder.is_dir():
                     edit_config(folder / "mcp.json", "servers", remove)

@@ -53,6 +53,8 @@ The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
 before registering with OpenCode, Claude Code, Codex, GitHub Copilot and
 Grok. OpenCode 2 uses `mcp.servers` and earlier versions use `mcp`.
 The installer also checks for existing VS Code, Insiders and Cursor profiles.
+VS Code uses the profile's `User/mcp.json` under `servers`. Cursor uses
+`~/.cursor/mcp.json` under `mcpServers`.
 These are MCP clients. The delegation backends are listed below.
 Set `RUNNER_MCP_NO_REGISTER=1` to skip registration.
 
