@@ -14,10 +14,23 @@ Usage:
 Quote each message or section name as a single argument. Additional fields use key=value.
 """
 
+import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[1]
+if os.name == "posix":
+    python = os.environ.get("RUNNER_PYTHON")
+    record = root / "python.path"
+    if not python and record.is_file():
+        recorded = record.read_text().strip()
+        if os.access(recorded, os.X_OK) and Path(recorded).is_file():
+            python = recorded
+    if python and python != sys.executable:
+        # Enter the core directly so a wrapper cannot re-execute this shim.
+        os.execvp(python, [python, str(root / "core/runner_core.py"), "emit", *sys.argv[1:]])
+
+sys.path.insert(0, str(root))
 from core.cli import main
 
 sys.exit(main(["emit", *sys.argv[1:]]))

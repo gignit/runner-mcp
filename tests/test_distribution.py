@@ -117,6 +117,25 @@ class DistributionTests(unittest.TestCase):
         return home, artifact, env, install
 
     @unittest.skipUnless(os.name == "posix", "Unix installer")
+    def test_runnerlog_interpreter_selection(self):
+        home, _, env, install = self.installer()
+        result = install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = home / ".local/share/runner-mcp/python.path"
+        for name in ("recorded", "override"):
+            wrapper = home / name
+            wrapper.write_text('#!/bin/sh\necho "$0" >&2\nexec python3 "$@"\n')
+            wrapper.chmod(0o755)
+            if name == "recorded":
+                path.write_text(str(wrapper))
+            else:
+                env["RUNNER_PYTHON"] = str(wrapper)
+            result = subprocess.run([home / ".local/bin/runnerlog", "event", "hello"],
+                                    env=env, text=True, capture_output=True, check=True)
+            self.assertIn(str(wrapper), result.stderr)
+            self.assertIn("::run::", result.stdout)
+
+    @unittest.skipUnless(os.name == "posix", "Unix installer")
     def test_client_error_reports_partial_install_and_does_not_block_removal(self):
         home, _, env, install = self.installer()
         links = home / ".local/bin"
