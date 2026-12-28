@@ -30,10 +30,30 @@ def match_excerpt(match: re.Match[str], budget: int = PREVIEW_CHARS) -> str:
     return ("…" if start else "") + line[start:end] + ("…" if end < len(line) else "")
 
 
+def _event_messages(response: dict):
+    """Locate repeated runnerlog text in delta, section and verbose views."""
+    yield response, "fatalMsg"
+    yield response.get("meta", {}), "fatalMsg"
+    for event in response.get("delta", {}).get("newEvents", []):
+        yield event, "msg"
+        yield event.get("raw", {}), "msg"
+        yield event.get("raw", {}), "raw"
+    for section in (response.get("activeSectionState", {}), response.get("section", {}),
+                    *response.get("sections", [])):
+        yield section, "lastEvent"
+        for event in section.get("events", []):
+            yield event, "msg"
+
+
 def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None:
     """Share one log text budget across a command or section and optional grep."""
     groups = [response[key] for key in ("stdout", "stderr", "logTail", "stderrTail") if key in response]
     budget = preview_budget(args)
+    fields, messages = [], []
+    if getattr(args, "mcp", False):
+        fields = [(obj, key) for obj, key in _event_messages(response) if isinstance(obj.get(key), str)]
+        messages = [obj[key] for obj, key in fields]
+        groups.append(messages)
     if getattr(args, "grep", None):
         # Give either side at least half when both would fill the response.
         size = sum(len(line) for group in groups for line in group)
@@ -53,6 +73,8 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
             for lines in hit.get("context", {}).values():
                 budget -= sum(map(len, lines))
     if fit_preview(groups, budget):
+        for (obj, key), msg in zip(fields, messages):
+            obj[key] = msg
         response["outputTruncated"] = True
         response["outputHint"] = "Search omitted text with runner_grep or read the full logs at runRoot."
         response["runRoot"] = str(rdir)

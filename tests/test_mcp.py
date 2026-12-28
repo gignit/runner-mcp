@@ -445,6 +445,34 @@ server.serve_forever()
         self.connect()
         self.assertEqual(self.call("runner_status", runId=rid, wait=False)["state"], "running")
 
+    def test_lost_start_recovers_output_and_exit_without_retry(self):
+        cmd = self.script("""import time
+from pathlib import Path
+with open("launches", "a") as f:
+    f.write("once")
+for _ in range(200):
+    if Path("finish").exists():
+        break
+    time.sleep(0.05)
+print("diagnostic")
+raise SystemExit(7)
+""")
+        self.send(dict(id="lost", method="tools/call",
+                       params=dict(name="runner_start", arguments=dict(cmd=cmd))))
+        for _ in range(100):
+            if (self.root / "launches").exists():
+                break
+            time.sleep(0.05)
+        self.close()
+        self.connect()
+        row, = self.call("runner_list", limit=20)
+        self.jobs.add(row["runId"])
+        (self.root / "finish").touch()
+        status = self.call("runner_status", runId=row["runId"], wait=True)
+        self.assertEqual(status["exitCode"], 7)
+        self.assertIn("diagnostic", status["stdout"][0])
+        self.assertEqual((self.root / "launches").read_text(), "once")
+
     def test_cancel_during_dispatch_preserves_launch(self):
         # Hold the real index writer between metadata creation and spawn.
         folder = self.root / "state" / "runner-mcp"
@@ -810,6 +838,28 @@ FAILED test_x.py::test_b - assert 2 == 1
             env=self.env,
         )
         self.assertEqual(json.loads(cli)["matches"][0]["line"], full)
+
+    def test_event_text_shares_preview_without_consuming_other_readers(self):
+        cmd = self.script("""import json
+print('::run:: {"v":"section_start","name":"work"}')
+print("::run:: " + json.dumps(dict(v="event", msg="x"*50000+"middle"+"y"*50000)))
+print('::run:: {"v":"section_end","name":"work","status":"ok"}')
+""")
+        result = self.call("runner_start", cmd=cmd)
+        rid = result["runId"]
+        for reader in ("runner-cli", "review"):
+            status = self.call("runner_status", runId=rid, agent=reader, verbose=True)
+            self.assertEqual(status["delta"]["newEventCount"], 3)
+            self.assertEqual(self.call("runner_status", runId=rid, agent=reader)["delta"]["newEventCount"], 0)
+            self.assertLess(len(json.dumps(status, ensure_ascii=False)), 70000)
+        section = self.call("runner_section", runId=rid, name="work", grep="middle")
+        for response in (result, section, status):
+            self.assertTrue(response["outputTruncated"])
+            self.assertIn("omitted", str(response))
+            self.assertLess(len(json.dumps(response, ensure_ascii=False)), 70000)
+        self.assertIn("middle", section["grep"]["matches"][0]["line"])
+        raw = (Path(result["runRoot"]) / "stdout.log").read_text().splitlines()[1]
+        self.assertEqual(len(json.loads(raw.removeprefix("::run:: "))["msg"]), 100006)
 
     def test_both_streams_share_the_preview_budget(self):
         cmd = self.script(

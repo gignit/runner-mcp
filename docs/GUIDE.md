@@ -9,7 +9,7 @@
 
 ## Output and scripts
 
-Capture the full command before filtering so failures and exit codes survive. MCP log previews and embedded grep share 64,000 characters. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
+Capture the full command before filtering so failures and exit codes survive. MCP log previews, event messages and embedded grep share 64,000 characters. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
 
 For complex quoting, shared state or repeated steps, save a script in the project or `.runner/scripts/`. Pass inputs as files or arguments, e.g. `python3 .runner/scripts/check.py input.json` from the project root. Use an absolute script path from nested directories. Use `runner_helpers` to emit sections, metrics and events. Keep events short and write detail to the logs. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
 
@@ -21,7 +21,7 @@ Go and pytest output are detected near the start of stdout. Force `parser:"pytes
 
 - `status` can be `running`, `incomplete` (ended without a summary), `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `testSummary.packages.incomplete` for unfinished tests and `unknownSections` for unfinished instrumented sections.
 - Read `failures[].detail`. Use `logRef` or the supplied `nextCalls` with `runner_section` for traces. Green runs can include `slowestPackages`.
-- Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for full events. Failed adapter runs omit redundant warnings.
+- Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for event fields. Long messages may be shortened. Failed adapter runs omit redundant warnings.
 
 ## Agent conversations
 

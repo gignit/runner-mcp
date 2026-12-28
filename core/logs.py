@@ -30,7 +30,11 @@ def fit_preview(groups: list[list[str]], budget: int) -> bool:
     for group in groups:
         for i, line in enumerate(group):
             if len(line) > width:
-                group[i] = line[:left] + marker + line[-right:]
+                # A verbose section can contain thousands of events.
+                if width <= len(marker) + 1:
+                    group[i] = (line[:width - 1] + "…") if width else ""
+                else:
+                    group[i] = line[:left] + marker + line[-right:]
     return True
 
 

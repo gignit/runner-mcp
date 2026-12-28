@@ -215,10 +215,10 @@ nonempty stream (`stdout` and `stderr`) shows up to 400 numbered lines.
 Longer streams show the first 80 and last 80 with a gap marker.
 
 MCP previews share **64,000 characters of log text** per reply across
-both streams and embedded grep. This includes line numbers and also
+both streams, runnerlog messages and embedded grep. This includes line numbers and also
 applies to section tails. When `outputTruncated` is true, long lines
 show both ends with an omission marker. Short lines keep their space.
-Metadata, structured events, test summaries and agent replies are
+Metadata, metric fields, test summaries and agent replies are
 separate from this budget.
 
 `runner_grep` searches complete lines and shows the area around the
