@@ -6,9 +6,23 @@ from pathlib import Path
 
 from .identity import PREFIX
 from .parsing import _read_log_line
+from .settings import FILE_STDERR, FILE_STDOUT
 
 # Shared by both streams and any embedded search. Never applied to files on disk.
 PREVIEW_CHARS = 64_000
+
+
+def last_output_at(rdir: Path) -> int | None:
+    """Provider events on stderr count as activity while rendered stdout is quiet."""
+    latest = None
+    for name in (FILE_STDOUT, FILE_STDERR):
+        try:
+            stamp = int((rdir / name).stat().st_mtime)
+        except OSError:
+            continue
+        if latest is None or stamp > latest:
+            latest = stamp
+    return latest
 
 
 def fit_preview(groups: list[list[str]], budget: int) -> bool:

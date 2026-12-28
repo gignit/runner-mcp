@@ -7,7 +7,7 @@ from typing import Any
 
 from .identity import AGENT, PREFIX
 from .lifecycle import _TURN_RESULT, _run_is_terminal
-from .logs import _count_lines, log_preview
+from .logs import _count_lines, last_output_at, log_preview
 from .parsing import ParsedEvent, Section, _read_log_line
 from .search import _detect_endpoints
 from .session import _maybe_capture_agent_session
@@ -60,6 +60,9 @@ def _build_status_response(
 
     # Last event time + stall calculation
     last_event_at = max((e.at for e in events), default=started_at)
+    # Agent turns have no runnerlog events. Use both streams as list does.
+    if meta.get("agentRuntime"):
+        last_event_at = max(started_at, last_output_at(rdir) or started_at)
     stalled_for_sec = max(0, int(time.time()) - last_event_at) if not terminal else 0
 
     # active section snapshot (one section, compact)

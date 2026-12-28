@@ -389,6 +389,21 @@ class ListTests(AgentRunCase):
         self.assertIs(entry["stalled"], True)
         self.assertNotIn("processLingering", entry)
 
+    def test_active_provider_stream_counts_as_progress_in_status_and_list(self) -> None:
+        rdir = self.make_run(RUNNING_TURN, pid=self.live_pid())
+        now = int(time.time())
+        storage._atomic_write_json(rdir / settings.FILE_META, dict(self.meta(rdir), startedAt=now - 600))
+        for stream in (settings.FILE_STDOUT, settings.FILE_STDERR):
+            with self.subTest(stream=stream):
+                self.age_streams(rdir)
+                os.utime(rdir / stream, (now, now))
+                status = self.status(rdir, wait=False)
+                self.assertEqual(status["lastEventAt"], now)
+                self.assertLess(status.get("stalledForSec", 0), 60)
+                self.assertNotIn("stalled", self.list_entry(rdir))
+        self.age_streams(rdir)
+        self.assertGreaterEqual(self.status(rdir, wait=False)["stalledForSec"], settings.AGENT_STALL_SEC)
+
     def test_interrupted_turn_is_listed_without_killing(self) -> None:
         rdir = self.make_run(INTERRUPTED_TURN, pid=self.live_pid())
         entry = self.list_entry(rdir)

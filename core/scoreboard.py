@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .lifecycle import _TURN_RESULT, _agent_turn_state, run_alive, synthesize_run_state
-from .logs import _count_lines
+from .logs import _count_lines, last_output_at
 from .parsing import _read_log_line, build_sections, parse_events
 from .search import _detect_endpoints, compact_endpoints
 from .session import _maybe_capture_agent_session
@@ -65,32 +65,6 @@ def _save_list_entry_cache(d: Path, key: dict, entry: dict[str, Any]) -> None:
         _atomic_write_json(d / FILE_LIST_CACHE, {"key": key, "entry": entry})
     except OSError:
         pass
-
-
-def _stream_idle_sec(d: Path, now: int) -> int | None:
-    """Seconds since EITHER output stream last changed.
-
-    idle = now - max(mtime(stdout.log), mtime(stderr.log)).
-
-    Using the max (most-recent) of the two is deliberate: an agent turn can
-    go quiet on stdout for a long time while still healthy -- a long tool
-    call (build/test/deploy) or model thinking produces raw NDJSON on
-    stderr with nothing rendered to stdout yet. The render pipeline mirrors
-    every opencode event to stderr, so stderr keeps advancing as long as the
-    backend emits ANYTHING. Only when BOTH streams have gone silent has the
-    backend genuinely stopped producing output. Returns None when neither
-    log exists (can't judge)."""
-    latest: int | None = None
-    for name in (FILE_STDOUT, FILE_STDERR):
-        try:
-            m = int((d / name).stat().st_mtime)
-        except OSError:
-            continue
-        if latest is None or m > latest:
-            latest = m
-    if latest is None:
-        return None
-    return max(0, now - latest)
 
 
 def _reconcile_running_meta(d: Path, meta: dict[str, Any]) -> dict[str, Any]:
@@ -260,7 +234,8 @@ def cmd_list(args: argparse.Namespace) -> int:
         # Non-destructive either way: we never kill here; the
         # operator/agent decides (runner_kill to reap).
         if synth["state"] == "running" and meta.get("agentRuntime"):
-            idle = _stream_idle_sec(d, now)
+            latest = last_output_at(d)
+            idle = max(0, now - latest) if latest is not None else None
             if turn is not None and turn["turnState"] != "running":
                 # The turn already has its outcome and the backend process
                 # simply has not exited (still shutting down, or hung after
