@@ -8,12 +8,16 @@ from .base import OutputAdapter, ParsedEvent, _strip_ansi
 # Verbose per-test line: "path/test.py::test_name PASSED [ 20%]"
 # (also FAILED / ERROR / SKIPPED / XFAIL / XPASS). The nodeid may include
 # "::Class::method" and parametrization "[case]".
-_PYTEST_VERBOSE_RE = re.compile(r"^(\S+\.py::\S+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
+# Parameter IDs may contain whitespace and the summary delimiter " - ".
+_NODE_ID = r"\S+\.py::[^\s\[]+(?:\[.*?\])?"
+_PYTEST_VERBOSE_RE = re.compile(rf"^({_NODE_ID})\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 
 
 # short-test-summary-info entry: "FAILED path::test - AssertionError: ..."
 # The reason after " - " is the single best one-line failure detail.
-_PYTEST_SUMMARY_LINE_RE = re.compile(r"^(FAILED|ERROR)\s+(\S+\.py::\S+?)(?:\s+-\s+(.*))?$")
+_PYTEST_SUMMARY_LINE_RE = re.compile(rf"^(FAILED|ERROR)\s+({_NODE_ID})(?:\s+-\s+(.*))?$")
+_COLLECTION_HEADER = re.compile(r"^_+ ERROR collecting (.+?\.py) _+$")
+_PYTEST_PROGRESS = re.compile(r"^[.FsExX]+\s+\[\s*\d{1,3}%\]$")
 
 
 # Final result line. Two forms:
@@ -77,12 +81,21 @@ class PytestAdapter(OutputAdapter):
         self._duration: float = 0.0
         # State: which detail section we're inside
         self._in_summary_block = False
+        self._collecting: str | None = None
+        self._collection_end: dict[str, int] = {}
         self._emitted = False
         self._last_line = 0
 
     def sniff(self, early_lines: list[str]) -> bool:
+        progress = False
         for l in early_lines:
-            s = _strip_ansi(l)
+            s = _strip_ansi(l).rstrip()
+            if _PYTEST_PROGRESS.match(s):
+                progress = True
+            if _COLLECTION_HEADER.match(s) or _PYTEST_SUMMARY_BANNER_RE.match(s):
+                return True
+            if progress and (_PYTEST_FAILURES_BANNER_RE.match(s) or _PYTEST_ERRORS_BANNER_RE.match(s)):
+                return True
             if _PYTEST_SESSION_START_RE.match(s):
                 return True
             if s.startswith("platform ") and "pytest" in s:
@@ -93,7 +106,7 @@ class PytestAdapter(OutputAdapter):
             # The result line ("N passed[, M failed] in Xs") is distinctive
             # enough to identify pytest on its own; it appears within the
             # sniff window for short runs.
-            m = _PYTEST_RESULT_RE.match(s.rstrip())
+            m = _PYTEST_RESULT_RE.match(s)
             if m and _PYTEST_COUNT_RE.search(m.group(1)):
                 return True
         return False
@@ -111,6 +124,20 @@ class PytestAdapter(OutputAdapter):
     def feed(self, line: str, line_no: int, fallback_at: int) -> list[ParsedEvent]:
         self._last_line = line_no
         s = _strip_ansi(line).rstrip()
+
+        # A collection error has no test node. Its short summary often names
+        # only the file, so retain the exception from its own traceback.
+        if self._collecting and s.startswith(("___", "===")):
+            self._collection_end[self._collecting] = line_no - 1
+            self._collecting = None
+        header = _COLLECTION_HEADER.match(s)
+        if header:
+            self._collecting = header[1]
+            self._note(self._collecting, "error", line_no)
+            return []
+        if self._collecting and s.startswith("E "):
+            self._reasons.setdefault(self._collecting, (line_no, s[1:].strip()))
+            return []
 
         # Verbose per-test result line.
         m = _PYTEST_VERBOSE_RE.match(s)
@@ -224,7 +251,7 @@ class PytestAdapter(OutputAdapter):
                     ffail += 1
                 elif st == "skip":
                     fskip += 1
-                short = nodeid.split("::", 1)[1] if "::" in nodeid else nodeid
+                short = nodeid.split("::", 1)[1] if "::" in nodeid else "collection"
                 out.append(
                     ParsedEvent(
                         line_no=self._first_line.get(nodeid, f_first),
@@ -283,7 +310,7 @@ class PytestAdapter(OutputAdapter):
                 end_payload["reason"] = "test failures"
             out.append(
                 ParsedEvent(
-                    line_no=line_no or f_first,
+                    line_no=self._collection_end.get(fname, line_no or f_first),
                     at=fallback_at,
                     kind="section_end",
                     section=fname,
@@ -292,6 +319,3 @@ class PytestAdapter(OutputAdapter):
             )
 
         return out
-
-
-# Registered adapters, ordered by sniff priority

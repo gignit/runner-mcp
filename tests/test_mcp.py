@@ -900,6 +900,53 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         shown = reply["logTail"] + reply["stderrTail"] + [hit["line"]]
         self.assertLessEqual(sum(map(len, shown + hit.get("context", {}).get("before", []))), 64000)
 
+    def test_pytest_parameter_ids_and_long_quiet_traceback(self):
+        name = "test_login[password - with suffix]"
+        for progress in (
+            f"tests/test_auth.py::{name} FAILED [100%]",
+            ".F    [100%]",
+        ):
+            with self.subTest(progress=progress):
+                output = (
+                    f"{progress}\n===== FAILURES =====\n" + "trace\n" * 65
+                    + "===== short test summary info =====\n"
+                    + f"FAILED tests/test_auth.py::{name} - assert 422 == 420\n"
+                    + "1 failed, 1 passed in 0.4s"
+                )
+                data = self.call("runner_start", cmd=self.script(f"print({output!r}); raise SystemExit(1)"))
+                summary = data["testSummary"]
+                self.assertEqual(summary["tests"]["passed"], 1)
+                self.assertEqual(summary["packages"]["failed"], 1)
+                failure, = summary["failures"]
+                self.assertEqual(failure["test"], name)
+                self.assertEqual(failure["detail"], ["assert 422 == 420"])
+                self.assertEqual(failure["logRef"]["fromLine"], 1 if "::" in progress else 69)
+
+    def test_pytest_collection_errors_link_to_each_files_traceback(self):
+        output = """===== test session starts =====
+===== ERRORS =====
+____ ERROR collecting tests/test_a.py ____
+Traceback:
+E   ModuleNotFoundError: No module named 'missing'
+____ ERROR collecting tests/test_b.py ____
+E   ValueError: bad config
+===== short test summary info =====
+ERROR tests/test_a.py
+ERROR tests/test_b.py
+===== 2 errors in 0.1s ====="""
+        data = self.call("runner_start", cmd=self.script(f"print({output!r}); raise SystemExit(2)"))
+        summary = data["testSummary"]
+        self.assertEqual(summary["tests"]["failed"], 2)
+        self.assertEqual(summary["packages"]["failed"], 2)
+        self.assertEqual(len(summary["nextCalls"]), 2)
+        for i, reason in enumerate(("ModuleNotFoundError: No module named 'missing'", "ValueError: bad config")):
+            failure = summary["failures"][i]
+            self.assertEqual(failure["detail"], [reason])
+            call = summary["nextCalls"][i]
+            section = self.call(call["tool"], **call["args"])
+            self.assertEqual(section["logTail"][-1], "E   " + reason)
+            self.assertEqual(section["section"]["name"], failure["package"])
+
     def test_quiet_pytest_keeps_totals_and_failure_location(self):
         output = """..Fs
 =========================== short test summary info ============================

@@ -17,10 +17,10 @@ The execution Git root holds `.runner/<runId>/` with metadata and logs. Across p
 
 ## Test results
 
-Go and pytest output are detected near the start of stdout. Force `parser:"pytest"` for quiet runs whose summary appears late. Read `parserUsed` and `testSummary` first.
+Run `go test -v ./...` or `python -m pytest -v` directly for named tests. Runner recognizes their output in the first 60 stdout lines. For long quiet suites, set `parser:"pytest"` on start. Read `parserUsed` and `testSummary` first.
 
 - `status` can be `running`, `incomplete` (ended without a summary), `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `testSummary.packages.incomplete` for unfinished tests and `unknownSections` for unfinished instrumented sections.
-- Read `failures[].detail`. Use `logRef` or the supplied `nextCalls` with `runner_section` for traces. Green runs can include `slowestPackages`.
+- Read `failures[].detail`. A pytest `collection` failure identifies a file that could not load. Use `nextCalls` for section results or search the same run with `runner_grep` using the file or assertion from the failure. Green runs can include `slowestPackages`.
 - Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for event fields. Long messages may be shortened. Failed adapter runs omit redundant warnings.
 
 ## Agent conversations

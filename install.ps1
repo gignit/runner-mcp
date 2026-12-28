@@ -31,7 +31,7 @@
 param(
     [switch]$Uninstall,
     [switch]$Yes,
-    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.5" }),
+    [string]$Version = $(if ($env:RUNNER_MCP_VERSION) { $env:RUNNER_MCP_VERSION } else { "1.1.6" }),
     [string]$Dist = $env:RUNNER_MCP_DIST,
     [string]$Prefix = $(if ($null -ne $env:RUNNER_MCP_PREFIX) { $env:RUNNER_MCP_PREFIX } else { "runner" }),
     [switch]$NoRegister
