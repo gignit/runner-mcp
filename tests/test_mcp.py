@@ -1420,6 +1420,10 @@ for event in fixture["success"]:
                 self.jobs.remove(rid)
                 self.assertEqual(self.call("runner_grep", runId=rid, pattern="fresh")["matches"], [])
                 self.assertTrue(self.call("runner_grep", runId=rid, pattern="fresh", allTurns=True)["matches"])
+                history = self.call("runner_status", runId=rid, grep="fresh", grepStream="stdout")["grep"]
+                self.assertEqual(history["scope"], "all-turns")
+                self.assertEqual(history["totalTurns"], 4)
+                self.assertEqual([m["turn"] for m in history["matches"]], [1])
                 self.assertEqual(self.call("runner_list", cwd=str(workspace))[0]["agent"]["turnState"], "complete")
 
                 # The same module must work without a usable local executable.

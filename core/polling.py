@@ -133,7 +133,7 @@ def _block_until_terminal(rdir: Path, args: argparse.Namespace) -> int:
     # meta.agentRuntime.
     if wait and not terminal:
         _attach_still_running(response, meta, wait_sec)
-    finish_preview(response, rdir, args)
+    finish_preview(response, rdir, args, turn_lookup=meta.get("agentTurnCursors"))
     print(json.dumps(response, indent=2 if getattr(args, "pretty", False) else None))
     return 0
 
@@ -271,7 +271,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if should_wait and not _run_is_terminal(synth, turn):
         _attach_still_running(response, meta, wait_sec)
 
-    finish_preview(response, rdir, args)
+    finish_preview(response, rdir, args, turn_lookup=meta.get("agentTurnCursors"))
 
     print(json.dumps(response, indent=2 if args.pretty else None))
     return 0

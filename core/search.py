@@ -73,7 +73,7 @@ def compact_endpoints(response: dict) -> None:
     response["endpointsTruncated"] = True
 
 
-def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None:
+def finish_preview(response: dict, rdir: Path, args: argparse.Namespace, *, turn_lookup=None) -> None:
     """Share one log text budget across a command or section and optional grep."""
     groups = [response[key] for key in ("stdout", "stderr", "logTail", "stderrTail") if key in response]
     budget = preview_budget(args)
@@ -96,6 +96,7 @@ def finish_preview(response: dict, rdir: Path, args: argparse.Namespace) -> None
             limit=int(getattr(args, "grep_limit", 0) or GREP_LIMIT),
             ignore_case=bool(getattr(args, "grep_ignore_case", False)),
             budget=max(budget // 2, budget - size),
+            turn_lookup=turn_lookup,
         )
         response["grep"] = grep
         for hit in grep["matches"]:
@@ -220,12 +221,15 @@ def _run_grep(
         except OSError:
             continue
 
-    return {
+    result = {
         "pattern": pattern,
         "matches": matches,
         "totalMatches": total_matches,
         "truncated": clipped or total_matches > len(matches),
     }
+    if turn_lookup:
+        result.update(scope="all-turns", totalTurns=len(turn_lookup))
+    return result
 
 
 # Catch the most common service-up signals from common toolchains:

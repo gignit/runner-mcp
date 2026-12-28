@@ -377,8 +377,5 @@ def cmd_grep(args: argparse.Namespace) -> int:
         # to pass --all-turns if it wants the full history.
         result["scope"] = "current-turn"
         result["currentTurn"] = meta.get("agentTurnCount")
-    elif turn_lookup is not None:
-        result["scope"] = "all-turns"
-        result["totalTurns"] = len(turn_lookup)
     print(json.dumps(result, indent=2 if args.pretty else None))
     return 0
