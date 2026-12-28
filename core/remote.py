@@ -60,7 +60,7 @@ def argv(host: dict, generation: str, command: str, *, agent=False) -> list[str]
         script += '$env:PATH="$HOME\\.local\\bin;$env:PATH"\n'
     if shell == "cmd":
         # Pass the full command line to cmd.exe without PowerShell re-parsing it.
-        script += "$p=New-Object System.Diagnostics.ProcessStartInfo\n"
+        script += "$ErrorActionPreference='Stop'\n$p=New-Object System.Diagnostics.ProcessStartInfo\n"
         script += "$p.FileName=$env:ComSpec\n$p.UseShellExecute=$false\n$p.WorkingDirectory=$PWD.Path\n"
         script += "$p.Arguments=" + _literal('/d /s /c "' + command + '"') + "\n"
         script += "$child=[Diagnostics.Process]::Start($p)\n$child.WaitForExit()\nexit $child.ExitCode"

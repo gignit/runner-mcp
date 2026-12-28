@@ -36,6 +36,27 @@ from .storage import (
 from .supervisor import _spawn_into
 
 
+def _command_settings(cmd, cwd, host, bypass):
+    """Resolve and check the same interpreter on initial launch and restart."""
+    if host:
+        shell, metadata = host["shell"], {"remote": host}
+    else:
+        kind, shell = command_shell()
+        metadata = {"shell": kind, "shellPath": shell}
+    if bypass:
+        metadata["bypassSanityFilter"] = True
+        return metadata, None
+    rejection = sanity_filter(cmd, shell, cwd)
+    if rejection and host:
+        rejection["remote"] = host
+        rejection.pop("scriptsDir", None)
+        rejection["guidance"] = (
+            f"Run one command on {host['alias']}. Put scripts in the project on that host. "
+            "Runner captures both streams and the exit code."
+        )
+    return metadata, rejection
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     """Spawn a script detached, return JSON {runId, pid, name, startedAt, runRoot}.
 
@@ -55,12 +76,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     cwd = Path.cwd() if host else Path(args.cwd or ".").resolve()
     check_cwd(cwd)
     cmd_to_run = args.cmd
-    kind, shell = ("ssh", host["shell"]) if host else command_shell()
-    if not args.bypass_sanity_filter:
-        rejection = sanity_filter(cmd_to_run, shell, cwd)
-        if rejection:
-            print(json.dumps(rejection, indent=2 if args.pretty else None))
-            return 2
+    settings, rejection = _command_settings(cmd_to_run, cwd, host, args.bypass_sanity_filter)
+    if rejection:
+        print(json.dumps(rejection, indent=2 if args.pretty else None))
+        return 2
 
     origin = find_run_root()
     run_root = find_run_root(cwd)
@@ -100,12 +119,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         # flag for every call.
         "blockingMode": bool(getattr(args, "blocking", False)),
     }
-    if host:
-        meta["remote"] = host
-    else:
-        meta.update(shell=kind, shellPath=shell)
-    if args.bypass_sanity_filter:
-        meta["bypassSanityFilter"] = True
+    meta.update(settings)
     with run_lock(rdir):
         publish_run(rdir, meta, origin)
 
@@ -173,12 +187,10 @@ def cmd_restart(args: argparse.Namespace) -> int:
         if alias is None:
             alias = previous.get("alias")
         host = remote_host(alias, previous.get("cwd"), cmd) if alias is not None else None
-        kind, shell = ("ssh", host["shell"]) if host else command_shell()
-        if not meta.get("bypassSanityFilter"):
-            rejection = sanity_filter(cmd, shell, Path(cwd))
-            if rejection:
-                print(json.dumps(rejection))
-                return 2
+        settings, rejection = _command_settings(cmd, Path(cwd), host, meta.get("bypassSanityFilter"))
+        if rejection:
+            print(json.dumps(rejection))
+            return 2
         killed = stop_process(meta)
         if not killed and meta.get("state") != "exited" and run_alive(meta):
             raise RuntimeError("Previous run is still finalizing")
@@ -215,12 +227,7 @@ def cmd_restart(args: argparse.Namespace) -> int:
             "previousExitCode": meta.get("exitCode"),
             "previousResult": meta.get("result"),
         }
-        if host:
-            new_meta["remote"] = host
-        else:
-            new_meta.update(shell=kind, shellPath=shell)
-        if meta.get("bypassSanityFilter"):
-            new_meta["bypassSanityFilter"] = True
+        new_meta.update(settings)
         if "originRunnerDir" in meta:
             new_meta["originRunnerDir"] = meta["originRunnerDir"]
         _atomic_write_json(rdir / FILE_META, new_meta)
