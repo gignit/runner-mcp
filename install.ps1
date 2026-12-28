@@ -228,10 +228,25 @@ function Install-Clis {
     if (-not (($env:Path.Split(';')) -contains $BinDir)) { $env:Path = "$env:Path;$BinDir" }
 }
 
-function Register-Agents {
+function Register-Agents([switch]$Remove) {
     if ($NoRegister -or $env:RUNNER_MCP_NO_REGISTER) { return }
-    & $script:PythonBin (Join-Path $InstallDir "core\register.py")
-    if ($LASTEXITCODE -ne 0) { Die "Registration failed" }
+    $register = Join-Path $InstallDir "core\register.py"
+    if ($Remove -and -not (Test-Path $register)) { return }
+    try {
+        if ($Remove) {
+            $record = Join-Path $InstallDir "python.path"
+            $python = if (Test-Path $record) { (Get-Content -Raw $record).Trim() }
+            if (-not $python -or -not (Test-Path -LiteralPath $python -PathType Leaf)) { $python = Find-Python }
+            if (-not $python) { throw "Python unavailable for MCP cleanup" }
+            & $python $register --remove
+        } else {
+            & $script:PythonBin $register
+        }
+        if ($LASTEXITCODE -ne 0) { $script:RegistrationFailed = $true }
+    } catch {
+        Warn "$_"
+        $script:RegistrationFailed = $true
+    }
 }
 
 function Test-OursInBin($name) {
@@ -249,18 +264,13 @@ function Invoke-Uninstall {
     Step "Uninstalling $Tool"
     if (-not $Yes) { Warn "DRY RUN -- nothing will be removed. Re-run with -Yes to proceed." }
     Write-Host ""
-    $register = Join-Path $InstallDir "core\register.py"
     if (Test-Path $InstallDir) {
         if (-not (Test-Path (Join-Path $InstallDir ".runner-payload") -PathType Leaf) -or
             ((Get-Item -LiteralPath $InstallDir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             Die "Preserving unmarked or linked directory $InstallDir. Use its original uninstaller."
         }
     }
-    if ($Yes -and -not $NoRegister -and -not $env:RUNNER_MCP_NO_REGISTER -and (Test-Path $register)) {
-        $python = Find-Python
-        & $python $register --remove
-        if ($LASTEXITCODE -ne 0) { Die "Could not remove registrations" }
-    }
+    if ($Yes) { Register-Agents -Remove }
 
     foreach ($name in @($CliName, $LogName)) {
         $p = Join-Path $BinDir $name
@@ -288,6 +298,9 @@ function Invoke-Uninstall {
 
     if ($Yes) { Ok "$Tool uninstalled."; Info "Per-project .$Prefix\ run data was left untouched." }
     else { Warn "Dry run complete. Re-run with -Yes to actually uninstall." }
+    if ($script:RegistrationFailed) {
+        Die "Some MCP registrations may remain. Check the client errors above and remove those entries manually."
+    }
     Write-Host ""
 }
 
@@ -318,8 +331,12 @@ function Invoke-Install {
     Write-Host ""
     Ok "$Tool v$Version installed to $InstallDir"
     Info "CLIs: $BinDir\$CliName, $BinDir\$LogName"
+    if ($script:RegistrationFailed) {
+        Die "MCP registration incomplete. Fix the client errors above and rerun, or use -NoRegister for a CLI-only install."
+    }
     Info "Restart your agent (Claude Code / Codex / Copilot / opencode / Grok / VS Code) to load the MCP server."
     Write-Host ""
 }
 
+$script:RegistrationFailed = $false
 if ($Uninstall) { Invoke-Uninstall } else { Invoke-Install }

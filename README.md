@@ -57,6 +57,9 @@ VS Code uses the profile's `User/mcp.json` under `servers`. Cursor uses
 `~/.cursor/mcp.json` under `mcpServers`.
 These are MCP clients. The delegation backends are listed below.
 Set `RUNNER_MCP_NO_REGISTER=1` to skip registration.
+If a client registration fails, the installer still finishes installing or
+removing the CLIs and returns a nonzero exit code. Fix the reported client
+and rerun the install, or remove its leftover entry after uninstalling.
 
 Restart your MCP client. Ask it to call `runner_start` with `cmd: "echo hello"`,
 then open `runner-cli` in that project. If a CLI is missing, check PATH and

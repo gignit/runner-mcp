@@ -240,7 +240,7 @@ uninstall() {
     die "Preserving unmarked or linked directory $INSTALL_DIR. Use its original uninstaller."
   fi
   if [ -n "$DO_REMOVE" ] && [ -z "${RUNNER_MCP_NO_REGISTER:-}" ] && [ -f "$INSTALL_DIR/core/register.py" ]; then
-    python3 "$INSTALL_DIR/core/register.py" --remove
+    python3 "$INSTALL_DIR/core/register.py" --remove || registration_failed=1
   fi
   # 1. install dir
   if [ -d "$INSTALL_DIR" ]; then
@@ -265,6 +265,9 @@ uninstall() {
   if [ -n "$DO_REMOVE" ]; then
     ok "$TOOL uninstalled."
     info "Per-project .$PREFIX/ run data was left untouched."
+    if [ "$registration_failed" = 1 ]; then
+      die "Some MCP registrations may remain. Check the client errors above and remove those entries manually."
+    fi
   else
     warn "Dry run complete. Re-run with --yes to actually uninstall:"
     warn "    curl -fsSL <install.sh-url> | sh -s -- --uninstall --yes"
@@ -287,10 +290,13 @@ do_install() {
   done
   fetch_payload
   link_clis
-  register_agents
+  register_agents || registration_failed=1
   printf '\n'
   ok "$TOOL v$RUNNER_MCP_VERSION installed to $INSTALL_DIR"
   info "CLIs: $BIN_DIR/$PREFIX-cli, $BIN_DIR/${PREFIX}log"
+  if [ "$registration_failed" = 1 ]; then
+    die "MCP registration incomplete. Fix the client errors above and rerun, or set RUNNER_MCP_NO_REGISTER=1 for a CLI-only install."
+  fi
   info "Restart your agent (opencode/claude/codex/copilot/grok/VS Code) to load the MCP server."
   printf '\n'
 }
@@ -298,6 +304,7 @@ do_install() {
 # Arg parsing: default action is install. --uninstall switches to removal;
 # --yes arms the actual deletion (otherwise uninstall is a dry run).
 MODE="install"
+registration_failed=0
 DO_REMOVE=""
 for arg in "$@"; do
   case "$arg" in

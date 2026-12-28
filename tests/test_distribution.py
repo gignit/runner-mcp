@@ -117,6 +117,30 @@ class DistributionTests(unittest.TestCase):
         return home, artifact, env, install
 
     @unittest.skipUnless(os.name == "posix", "Unix installer")
+    def test_client_error_reports_partial_install_and_does_not_block_removal(self):
+        home, _, env, install = self.installer()
+        links = home / ".local/bin"
+        links.mkdir(parents=True)
+        (links / "python3").symlink_to(sys.executable)
+        env["PATH"] = str(links) + os.pathsep + os.defpath
+        del env["RUNNER_MCP_NO_REGISTER"]
+        config = home / ".cursor/mcp.json"
+        config.parent.mkdir()
+        config.write_text("// invalid JSON")
+        result = install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("installed to", result.stdout)
+        self.assertIn("RUNNER_MCP_NO_REGISTER", result.stderr)
+        self.assertTrue((links / "runnerlog").exists())
+        result = install("--uninstall", "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("registrations may remain", result.stderr)
+        self.assertEqual(config.read_text(), "// invalid JSON")
+        self.assertFalse((home / ".local/share/runner-mcp").exists())
+        for name in ("runnerlog", "runner-cli"):
+            self.assertFalse((links / name).is_symlink())
+
+    @unittest.skipUnless(os.name == "posix", "Unix installer")
     def test_upgrade_from_node_then_reinstall(self):
         home, _, env, install = self.installer()
         payload = home / ".local/share/runner-mcp"
