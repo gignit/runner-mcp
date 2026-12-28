@@ -275,3 +275,51 @@ from this release's changes.
   grep context. The 400-line and 80+80 selection rules still apply.
   Search and wait operations match against the original text. Log files
   remain complete, and local CLI and TUI behavior is unchanged.
+
+## 1.1.5 side-by-side parity review
+
+The reference is the archived original at `2ae578a`, including Copilot.
+NXGen implementation through `d64d3f1` was tested with the installed-profile
+suite at `893dde9`. The two repositories retain independent histories.
+
+- [x] **Guide a new agent before the first expensive command** (improved, `7360824`). The start description now directs agents to capture once, search afterward, check existing services and recover a lost ID. The catalog retains 12 tools and 63 inputs. Compact JSON measured 13,607 characters for the original and 8,216 for unprefixed NXGen 1.1.5.
+- [x] **Recover the same job after losing a wait** (met, `1bdfc3d`). The client disconnected before receiving a blocking start response. A new client recovered the ID from the list, saw the diagnostic and exit 7, and the launch counter was exactly one. Explicit cancellation also left a service running.
+- [x] **Reuse the intended service and check readiness** (improved, `156da2a`). Two HTTP services called dev served distinct directories and loopback ports. After reconnecting, list and status identified both. Restart reused only the intended ID, and stopping it left the other PID serving the correct page.
+- [x] **Keep the real failure visible and make the suggested fix usable** (improved, `7360824`). Both earlier builds returned 0 for false followed by a wrapped filter or a successful second line. NXGen gates those cases. A literal cd plus pwd suggested one call that ran in the correct directory. Filtered and stateful chains offered a script. Quoted SSH, data arguments and explicit bypass still work.
+- [x] **Steer complex escaping toward a reusable script** (improved, `7360824`). The tool description and guide recommend scripts and file inputs before the first call. The installed gate returned a script path and helper instructions. A saved Python script read a JSON input with spaces and returned 42. The documented instrumented build examples propagated exit 17. No length-only refusal.
+- [x] **Keep full streams available while bounding each reader’s cost** (improved, `1bdfc3d`). A 100,006-character event shared the preview with both logs and search. Two readers independently saw three events and then zero. Grep recovered an interior match. In 260 fixture runs, limit 20 reduced the list from 80,719 to 9,999 JSON characters. Unfiltered history and repeat terminal previews remain available and can be large.
+- [x] **Show failures first without counting incomplete work as passed** (improved, `331babe`). Both earlier builds marked one complete Go package followed by an unfinished RUN as packages_ok. NXGen reports the unfinished package and a failed terminal result. Partial Go and pytest failures kept their section links and line ranges. Green package output stayed compact.
+- [x] **Keep the execution directory across projects and continuations** (improved, `156da2a`). The installed suite checked shared run IDs, separate project readers, origin references, cross-project actions, restart, adoption rules and nested cwd visibility. All four backend fixtures resumed and returned a second reply. The TUI shows the selected directory without marking nested jobs remote.
+- [x] **Distinguish a finished agent turn from a lingering process** (met, `156da2a`). A completed reply remained terminal while the provider process was still alive. The list showed processLingering, the TUI badge test showed DONE and a third turn returned the new reply while preserving the first two prompts.
+- [x] **Run the original and configurable NXGen side by side** (improved, `d64d3f1`). The original and runner2 served identical normalized inputs in one project. Separate jobs appeared in the matching TUI only. Purging the NXGen fixture left the original intact. All seven detected clients registered both payloads. All 12 affected project exclude files matched .runner2.
+
+### Verification scope
+
+- macOS `make check` ran 132 Python tests with two skips, plus Go tests,
+  vet and shell checks. The installed `runner2` stdio suite ran 41 tests
+  with 40 passes and one Windows-only skip. Copilot recalled a random
+  value after reconnecting. The remaining backend checks used fixtures.
+- Both installed TUIs ran under separate pseudo-terminals in one project.
+  Each displayed its own title and only its own job.
+- Linux ARM64 Python 3.10 passed 128 of 132 tests with four skips. Linux
+  amd64 Python 3.13 passed the same suite before the prefix change. After
+  that change, six targeted amd64 tests passed and one required Git.
+- Six platform artifacts built from a clean archive and their checksums
+  matched. Both PowerShell scripts parsed successfully on macOS.
+
+### Open checks and boundaries
+
+- [ ] Verify user PATH, both CLI names, shells, temporary-file cleanup,
+  process trees, breakaway and WMI on native Windows. Keep Git Bash for
+  agent turns until that check.
+- [ ] Refresh the operator's existing MCP client and compare both
+  registrations in the existing workspace. Fresh stdio clients passed.
+- [ ] If supporting downgrades, repair the old installer's JavaScript-only
+  CLI entry detection. Installing 0.1.0 over a same-name Python payload
+  can leave a stale script path. The side-by-side configuration avoids it.
+
+The 64,000-character budget covers command previews, runnerlog messages,
+section tails and embedded grep. It is not a whole-response ceiling.
+The full list and repeated terminal snapshots remain available for recovery.
+Use a list limit or state filter for small reads. The command gate detects
+common mistakes and does not parse every shell construct.
