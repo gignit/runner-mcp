@@ -444,3 +444,84 @@ on the comparison command, all 229 passed on both installations.
 NXGen `make check` passed with 134 Python tests including two skips,
 the TUI suite, shell syntax checks and Go vet. This comparison did not
 exercise native Windows.
+
+## 1.1.7 production checks after client restart
+
+The comparison used the installed original 0.1.0 (`2ae578a`) and NXGen
+under `runner2`. The client initially loaded 1.1.6. After the fixes,
+`make install` installed 1.1.7 from `f89afa8`. Fresh stdio clients
+exercised the installed payload. The original installation stayed in place.
+
+### Waiting and elapsed time
+
+Blocking intentionally holds a call until the outcome is available or
+the wait window ends. No wait policy, cancellation, steering, or service
+lifetime changed. These checks distinguish time spent inside a call from
+the age of the saved run.
+
+- With a four-second command, both returned a live snapshot on
+  `wait:false`. Both then waited for the final line and exit 17 on
+  `wait:true`. Reading that result again took under 0.2 seconds.
+- A fresh OpenCode turn on each installation initially had no reply.
+  Both `wait:true` calls waited about seven seconds for the expected
+  reply and returned it while the backend was still shutting down.
+  The next turn used the agent tool's default blocking mode. Both agents
+  read the two requested files and identified the diagnostic, exit code
+  and section marker. Their start times differed, so these checks do
+  not measure relative speed.
+- Reopening earlier OpenCode turns exposed a measurement bug. Both
+  processes had lasted ten seconds. Both builds initially calculated
+  turn time from the current clock, even after exit. A packaging test
+  caught a one-second difference between two reads. On the same saved
+  turns, a later read reported 1,223 seconds in the original and nine
+  in the fixed version. NXGen estimates the turn end from the last
+  provider log write, bounded by process lifetime. All four backends
+  kept stable values on repeat reads. The test advances the clock an
+  hour with both a lingering process and an exited one.
+- Codex, Claude, OpenCode and Copilot each recalled a distinct value in
+  a second turn on both installations. All eight kept the Runner ID,
+  provider ID and nested working directory containing a space.
+
+### Commands and test output
+
+| Check | Original | NXGen 1.1.7 |
+| --- | --- | --- |
+| FastAPI, 41 files | 248 of 257 passes recognized | All 257 recognized |
+| Quiet FastAPI failures | No adapter on the 86-line run | 110 passes, 4 failures with assertions |
+| Empty pytest selection | Exit 5 with packages_ok | Exit 5 with no_tests |
+| Runner TUI Go suite | 33 passed | 33 passed |
+| Plain Go parallel and nested failures | Named four failures, missing three assertions, reported zero passes | Matched all three assertions to their owners, withheld unavailable pass totals |
+| Verbose Go | Correct parallel and nested attribution | Same |
+| Go compile failure | Failed package and compiler diagnostic on stderr | Same |
+| Supplied CLI helper on a broken build | Reported success and exit 0 | Failed compile section and exit 1 |
+| Supplied Bash helper on a broken build | Failed section with exit 0 | Failed section and exit 1 |
+| Python helper with metrics and exception | Correct failed section and exit 1 | Same |
+| Active purge by explicit ID | Removed tracking while the test process ran | Kept the active job |
+| Service control | Same ID, new PID on restart, stopped and purged | Same, plus independent reader in the destination project and reference cleanup |
+
+One original FastAPI start initially showed exit -1 before a status
+read reported exit 0. Twelve additional concurrent short jobs on each
+installation returned the expected exit codes at start and on reread,
+including the last lines on both streams. The mismatch did not recur.
+
+Two stress cases bypassed the earlier preview budget. Compact JSON
+for a Go assertion went from 161,922 to 65,919 characters on replay.
+A long pytest parameter ID went from 245,907 to 65,802. Test names
+and assertions now share the existing 64,000-character log text budget
+(`6ec20f4`). Metadata accounts for additional characters. Section links
+remained usable and both embedded and standalone searches recovered
+interior matches. The limit applies to preview text, not entire responses.
+
+### Release evidence and limits
+
+- A clean macOS package build passed 137 Python tests with two skips,
+  the Go suite, vet and shell checks. The installed MCP suite passed
+  43 of 45 tests, skipping Windows and opt-in Copilot. Live provider
+  checks ran separately.
+- Linux ARM64 with Python 3.10 and emulated AMD64 with Python 3.13 each
+  passed 133 of 137 tests with four skips. Each checksummed Linux
+  archive installed under an unprivileged account, passed 11 installed
+  checks and uninstalled in an isolated container.
+- All six archive checksums verified. Both PowerShell scripts parsed.
+  Windows builds still need a native host for PATH, Job Object behavior,
+  shell handling and cleanup. No release was published.
