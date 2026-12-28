@@ -7,6 +7,10 @@
 - If a call ends before returning an ID, check `runner_list` with `limit:20` before retrying. Include completed jobs. Match `startedAt`, name and directory, then inspect `runner_status` by ID. Widen the search if needed. Names can repeat. Use the full run ID for actions. Restart a service with `runner_restart` to reuse its ID and clear logs. Use a fresh start to keep history. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge deletes eligible local runs and local references, keeping remote logs. An explicit ID deletes the completed run and its reference.
 - Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Replay events with `since:0`. If `delta.truncatedEvents` appears, pass `delta.cursor` as `since` for later lines.
 
+## SSH
+
+With `remoteHosts.enabled` in `~/.config/runner-mcp/config.json`, use `remoteHost` for an SSH alias. Runner changes to `cwd` on that host before running a command or Codex, Claude or OpenCode. Resolve output against `remote.cwd` there. Logs stay local. Use the same ID for status, restart, stop and follow-ups. After an SSH failure verify the service before relaunching.
+
 ## Output and scripts
 
 Capture the full command before filtering so failures and exit codes survive. Log previews, events, test names, assertions and embedded grep share 64,000 characters per MCP reply. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run.

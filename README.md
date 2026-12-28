@@ -92,6 +92,73 @@ It publishes nothing. For maintainers, `make release` publishes the committed
 snapshot. Push the intended commit first. A dirty checkout, a tag pointing
 to a different commit or an existing release stops publication.
 
+## Settings and SSH hosts
+
+The comparison install reads `~/.config/runner2-mcp/config.json`. Standard
+Runner uses `~/.config/runner-mcp/config.json`. On Windows, `~` is the user
+profile. `XDG_CONFIG_HOME` replaces `~/.config` and `RUNNER_MCP_CONFIG`
+overrides the entire path. Edits take effect on the next launch. The file
+is optional. The installer leaves your settings alone.
+
+```json
+{
+  "shell": "bash",
+  "remoteHosts": {
+    "enabled": false,
+    "connectTimeoutSec": 10,
+    "allowedHosts": ["winbox", "buildbox"],
+    "hosts": {
+      "winbox": {"shell": "powershell"},
+      "buildbox": {"shell": "bash", "allowedCommands": ["^make check$"]}
+    }
+  }
+}
+```
+
+Local commands use `RUNNER_SHELL`, then `shell`, then platform defaults.
+Omit `shell` for Bash on macOS/Linux or PowerShell on Windows. Agent
+pipelines always use Bash locally. The sanity filter checks user commands
+against the selected shell. A bypass only skips that check.
+
+To opt in, configure a working noninteractive alias in `~/.ssh/config`
+and set `remoteHosts.enabled` to `true`. Runner uses OpenSSH in batch
+mode. Authentication, host keys and network access stay with SSH.
+Omitting `allowedHosts` permits any plain alias. An empty list permits
+none. Optional `allowedCommands` entries are regular expressions matched
+against the command or backend invocation. Anchor them to match the
+whole command. These are workflow checks. A permitted agent or script
+can run other commands under your SSH account.
+
+For example, pass this to `runner2_start` in the comparison build.
+
+```json
+{"remoteHost":"winbox","cwd":"D:/src/app","cmd":"Get-Location"}
+```
+
+Runner selects the host, switches to the requested directory there,
+then runs the command. Omitting the directory uses the login directory.
+A failed directory change stops execution. Configure `bash` on POSIX
+hosts. Windows hosts support `cmd` (the remote default), `powershell`
+and `pwsh`. The Windows wrapper requires PowerShell even for cmd.
+The CLI flag is `--remote-host`. The TUI Start form has SSH host and
+directory fields.
+
+Logs and the run ID belong to the local project. Resolve paths in output
+against `remote.cwd` on `remote.alias`. This differs from `remoteSession`,
+which marks another project on this computer. Use the usual status,
+search, wait, kill and restart operations by ID. Restart inherits the
+SSH host and directory. Stop and restart require access to the host.
+Keep the host enabled until jobs are stopped. If an SSH connection fails,
+check the service on the host before starting another copy. A disconnected
+MCP client leaves the supervisor running, but a network outage can break SSH.
+
+Codex, Claude and OpenCode can run on the SSH host without Runner installed
+there. Install and authenticate the backend there. Send `remoteHost` and
+`cwd` on the first ask, then use the Runner ID for polling and follow-ups.
+A new ask interrupts an active turn. The backend session stays on the
+same host and in its original directory. Model discovery and adoption
+of existing native sessions are local. Copilot currently runs locally.
+
 ## Design and storage
 
 Python owns command execution, supervision, log adapters, storage, agent
