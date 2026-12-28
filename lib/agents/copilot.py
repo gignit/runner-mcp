@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from pathlib import Path
 
 from .common import (
@@ -104,7 +103,7 @@ def extract(rdir: Path) -> dict:
     return summary
 
 
-def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict:
+def compact_view(rdir: Path, *, terminal: bool) -> dict:
     offset, _ = _current_turn_byte_bounds(rdir, "stderr")
     tools = {}
     errors = []
@@ -138,7 +137,6 @@ def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -
         tokensSoFar=None,
         lastReason=reason,
         toolCallCount=len(tools),
-        turnDurationSec=int(time.time()) - started_at if started_at else None,
     )
     reply = error = None
     progress = common

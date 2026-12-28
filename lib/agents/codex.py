@@ -15,7 +15,6 @@ import json
 import os
 import re
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
@@ -496,11 +495,7 @@ def final_reply(events: list[dict]) -> dict[str, Any] | None:
     }
 
 
-def live_progress(
-    events: list[dict],
-    *,
-    started_at: int | None = None,
-) -> dict[str, Any]:
+def live_progress(events: list[dict]) -> dict[str, Any]:
     tools = [event for event in events if event["kind"] == "tool"]
     result = _terminal_result(events)
     current = None
@@ -519,7 +514,6 @@ def live_progress(
         "lastReason": result.get("reason") if result else None,
         "toolCallCount": len(tools),
         "recentToolCalls": [_tool_one_liner(event) for event in tools[-5:]],
-        "turnDurationSec": int(time.time()) - started_at if started_at else None,
         "backendErrors": backend_errors or None,
     }
 
@@ -540,9 +534,9 @@ def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     }
 
 
-def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict:
+def compact_view(rdir: Path, *, terminal: bool) -> dict:
     events = _parse_events(rdir)
-    progress = live_progress(events, started_at=started_at)
+    progress = live_progress(events)
     reply = final_reply(events)
     error = _interrupted(events) if terminal and reply is None else None
     return turn_view(progress, reply, error)

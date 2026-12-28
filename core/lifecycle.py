@@ -145,7 +145,7 @@ def _agent_turn_state(rdir: Path, meta: dict[str, Any], synth: dict[str, Any]) -
     try:
         # terminal=True: the question IS whether the turn is over, so the
         # backend must not hold an interruption back until the process dies.
-        view = runtime.compact_view(rdir, terminal=True, started_at=meta.get("startedAt"))
+        view = runtime.compact_view(rdir, terminal=True)
     except Exception:
         # A failed view must not break status; the process state decides.
         view = None

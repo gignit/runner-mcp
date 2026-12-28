@@ -228,6 +228,18 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
             status = self.status(rdir, wait=wait)
             self.assertEqual({k: status.get(k) for k in decision}, {k: polled.get(k) for k in decision})
 
+    def test_finished_turn_age_does_not_grow_with_later_polls(self) -> None:
+        for pid in (self.live_pid(), None):
+            with self.subTest(lingering=bool(pid)):
+                rdir = self.make_run(COMPLETE_TURN, pid=pid, exit_code=None if pid else 0)
+                started = self.meta(rdir)["startedAt"]
+                os.utime(rdir / settings.FILE_STDERR, (started + 3, started + 3))
+                with mock.patch("time.time", return_value=started + 3600):
+                    response = self.status(rdir, wait=False)
+                self.assertEqual(response["agent"]["turnDurationSec"], 3)
+                self.assertEqual(response["durationSec"], 3600 if pid else 5)
+                self.assertTrue(response["terminal"])
+
     def test_process_is_left_alone(self) -> None:
         pid = self.live_pid()
         rdir = self.make_run(COMPLETE_TURN, pid=pid)

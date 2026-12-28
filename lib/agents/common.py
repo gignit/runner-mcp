@@ -130,7 +130,7 @@ def _sh_quote(s: str) -> str:
 def turn_view(progress: dict, reply: dict | None, interruption: dict | None) -> dict:
     """Derive all public fields from one snapshot of this turn."""
     view = {
-        key: progress.get(key) for key in ("tokensSoFar", "lastReason", "toolCallCount", "turnDurationSec")
+        key: progress.get(key) for key in ("tokensSoFar", "lastReason", "toolCallCount")
     }
     return dict(
         view,

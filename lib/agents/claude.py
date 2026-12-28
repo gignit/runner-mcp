@@ -440,11 +440,9 @@ def final_reply(events: list[dict]) -> dict[str, Any] | None:
     }
 
 
-def live_progress(events: list[dict], *, started_at: int | None = None) -> dict[str, Any]:
+def live_progress(events: list[dict]) -> dict[str, Any]:
     """Small "what's happening now" view for an in-flight turn. Same
     shape as opencode.live_progress."""
-    import time
-
     tool_evs = [ev for ev in events if ev["kind"] == "tool"]
     tokens_so_far: int | None = None
     last_reason: str | None = None
@@ -470,7 +468,6 @@ def live_progress(events: list[dict], *, started_at: int | None = None) -> dict[
         "lastReason": last_reason,
         "toolCallCount": len(tool_evs),
         "recentToolCalls": [_tool_one_liner(ev) for ev in tool_evs[-5:]],
-        "turnDurationSec": (int(time.time()) - started_at) if started_at else None,
         "backendErrors": backend_errs or None,
     }
 
@@ -502,9 +499,9 @@ def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     }
 
 
-def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict:
+def compact_view(rdir: Path, *, terminal: bool) -> dict:
     events = _parse_events(rdir)
-    progress = live_progress(events, started_at=started_at)
+    progress = live_progress(events)
     reply = final_reply(events)
     error = _interrupted(events) if terminal and reply is None else None
     return turn_view(progress, reply, error)

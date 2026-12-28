@@ -173,7 +173,7 @@ def _build_status_response(
             failed_names=failed_names,
         )
 
-    _attach_turn(response, meta, terminal, turn)
+    _attach_turn(response, meta, terminal, turn, rdir)
 
     # Surface the agent's own description back so they can remember why
     # they started this run. Only emitted when set -- keeps responses
@@ -354,7 +354,7 @@ def _section_to_dict(sec: Section, *, verbose: bool = False) -> dict[str, Any]:
     return d
 
 
-def _attach_turn(response, meta, terminal, turn):
+def _attach_turn(response, meta, terminal, turn, rdir):
     # Sub-agent conversation summary -- present only for runs spawned via
     # research_and_code_assistant_agent. The caller never has to look at
     # the backend sessionId; it just keeps using runId across turns.
@@ -396,6 +396,16 @@ def _attach_turn(response, meta, terminal, turn):
     if turn is not None:
         agent_block = response.setdefault("agent", {"runtime": meta["agentRuntime"]})
         agent_block["turnState"] = turn["turnState"]
+        # Provider events can end before process shutdown. Use their last
+        # write as the turn end, bounded by this turn's process lifetime.
+        duration = response["durationSec"]
+        if turn["turnState"] in ("complete", "interrupted"):
+            try:
+                last_write = int((rdir / FILE_STDERR).stat().st_mtime)
+                duration = min(duration, last_write - response["startedAt"])
+            except OSError:
+                pass
+        agent_block["turnDurationSec"] = max(0, duration)
         if terminal and turn["processAlive"]:
             # Truthful about the process without leaving the caller in
             # doubt: `state` still says running, and that is not a reason
@@ -420,8 +430,6 @@ def _attach_turn(response, meta, terminal, turn):
                 response["agent"]["lastReason"] = agent_compact["lastReason"]
             if agent_compact.get("toolCallCount"):
                 response["agent"]["toolCallCount"] = agent_compact["toolCallCount"]
-            if agent_compact.get("turnDurationSec") is not None:
-                response["agent"]["turnDurationSec"] = agent_compact["turnDurationSec"]
 
             # TERMINAL: surface the focused final reply at the top level.
             # This is what the caller actually wants -- the sub-agent's

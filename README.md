@@ -401,7 +401,10 @@ For a sub-agent run, `terminal: true` means the turn's outcome is final
 follows the turn. `state` and `exitCode` describe the backend process,
 which can still be shutting down when the reply arrives
 (`agent.processAlive`; `processLingering` in `runner_list`). Read
-`terminal`, not `state`, to decide whether to poll.
+`terminal` to decide whether to poll. `durationSec` follows the process.
+For a complete or interrupted turn, `agent.turnDurationSec` estimates
+elapsed time from launch through the last provider log write, bounded
+by the process duration. Reading old results does not restart the clock.
 
 **Backends.** `agent: "opencode"` (default), `"claude"`, `"codex"`, or `"copilot"`,
 chosen when the conversation starts; later turns stay on that backend.

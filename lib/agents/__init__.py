@@ -17,7 +17,7 @@ module implements AgentBackend. The three execution methods are
         by runner on every read; first successful extraction is persisted
         to meta.json so it survives across calls.
 
-    compact_view(rdir: Path, *, terminal: bool, started_at: int|None) -> dict
+    compact_view(rdir: Path, *, terminal: bool) -> dict
         Synthesize the agent-facing response from the backend's event
         stream. terminal=True asks for any conclusive result even while
         the process is alive. Never infer failure from an empty log.
@@ -29,10 +29,10 @@ module implements AgentBackend. The three execution methods are
             interrupted: dict|None,    # explicit failure with reason, code, kind
             progress:   dict|None,     # in-flight progress, when running
                 # { currentActivity, tokensSoFar, lastReason, toolCallCount,
-                #   recentToolCalls, turnDurationSec, backendErrors }
+                #   recentToolCalls, backendErrors }
             # Common summary fields lifted regardless of state:
             tokensSoFar: int|None, lastReason: str|None,
-            toolCallCount: int, turnDurationSec: int|None,
+            toolCallCount: int,
           }
         Each backend implements this in its own shape since event formats
         differ. The key design rule: `finalReply.text` carries the sub-
@@ -85,7 +85,7 @@ errors: dict[str, str] = {}
 class AgentBackend(Protocol):
     def build_cmd(self, prompt_path: Path, session_id: str | None, model: str | None = None) -> str: ...
     def extract(self, rdir: Path) -> dict: ...
-    def compact_view(self, rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict: ...
+    def compact_view(self, rdir: Path, *, terminal: bool) -> dict: ...
     def looks_like_session_id(self, value: str) -> bool: ...
     def find_session(self, session_id: str, cwd: str | None = None) -> dict | None: ...
 

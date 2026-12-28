@@ -124,7 +124,7 @@ class CodexEventTests(unittest.TestCase):
         self.assertEqual(summary["lastTokens"], 120)
         self.assertEqual(summary["toolCallCount"], 1)
 
-        view = codex.compact_view(self.rdir, terminal=True, started_at=None)
+        view = codex.compact_view(self.rdir, terminal=True)
         self.assertEqual(
             view["finalReply"]["text"],
             "The repository has one modified file.",
@@ -144,7 +144,7 @@ class CodexEventTests(unittest.TestCase):
                 },
             ],
         )
-        view = codex.compact_view(self.rdir, terminal=True, started_at=None)
+        view = codex.compact_view(self.rdir, terminal=True)
         self.assertIsNone(view["finalReply"])
         self.assertEqual(view["interrupted"]["code"], "rate_limit")
         self.assertEqual(view["interrupted"]["reason"], "try later")
@@ -154,7 +154,7 @@ class CodexEventTests(unittest.TestCase):
             "bash: codex: command not found\n",
             encoding="utf-8",
         )
-        view = codex.compact_view(self.rdir, terminal=True, started_at=None)
+        view = codex.compact_view(self.rdir, terminal=True)
         self.assertEqual(view["interrupted"]["code"], "BackendStderr")
         self.assertIn("command not found", view["interrupted"]["reason"])
 
@@ -177,7 +177,7 @@ class CodexEventTests(unittest.TestCase):
         )
         # runner's blocking poll peeks with terminal=True and kills the run on
         # an interrupt, so check that shape.
-        view = codex.compact_view(self.rdir, terminal=True, started_at=None)
+        view = codex.compact_view(self.rdir, terminal=True)
         self.assertIsNone(view["interrupted"])
         progress = codex.compact_view(self.rdir, terminal=False)["progress"]
         self.assertIn("AuthRequired", " ".join(progress["backendErrors"] or []))
