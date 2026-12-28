@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 from .base import OutputAdapter, ParsedEvent, _strip_ansi
@@ -70,6 +71,10 @@ class PytestAdapter(OutputAdapter):
     name = "pytest"
 
     def __init__(self) -> None:
+        self._reset(1)
+
+    def _reset(self, first_line: int) -> None:
+        self._session_start = first_line
         # nodeid -> status ("pass"/"fail"/"error"/"skip")
         self._tests: dict[str, str] = {}
         # nodeid -> one-line reason from short-test-summary-info
@@ -84,7 +89,6 @@ class PytestAdapter(OutputAdapter):
         self._in_summary_block = False
         self._collecting: str | None = None
         self._collection_end: dict[str, int] = {}
-        self._emitted = False
         self._last_line = 0
 
     def sniff(self, early_lines: list[str]) -> bool:
@@ -183,12 +187,14 @@ class PytestAdapter(OutputAdapter):
                     key = {"errors": "error", "warnings": "warning"}.get(word, word)
                     self._counts[key] = n
                 self._duration = float(m.group(2))
-                return self._emit(line_no, fallback_at)
+                events = self._emit(line_no, fallback_at)
+                self._reset(line_no + 1)
+                return events
 
         return []
 
     def finalize(self, fallback_at: int) -> list[ParsedEvent]:
-        if self._emitted or not self._order and not self._counts:
+        if not self._order:
             return []
         return self._emit(self._last_line, fallback_at, incomplete=True)
 
@@ -197,7 +203,6 @@ class PytestAdapter(OutputAdapter):
         return nodeid.split("::", 1)[0]
 
     def _emit(self, line_no: int, fallback_at: int, *, incomplete: bool = False) -> list[ParsedEvent]:
-        self._emitted = True
         out: list[ParsedEvent] = []
 
         # Group tests by file -> one section per file (mirrors go packages).
@@ -222,8 +227,12 @@ class PytestAdapter(OutputAdapter):
             counts_failed,
             self._counts.get("skipped", 0) + self._counts.get("xfailed", 0),
         )
+        if incomplete:
+            # Only the named results are known until the final summary.
+            known = Counter(self._tests.values())
+            counts = (known["pass"], known["fail"] + known["error"], known["skip"])
         for fname, nodeids in files.items():
-            f_first = min((self._first_line.get(n, line_no) for n in nodeids), default=max(1, line_no - 1))
+            f_first = min((self._first_line[n] for n in nodeids), default=max(self._session_start, line_no - 1))
             if synthetic_session:
                 has_fail = counts_failed > 0
             else:
@@ -237,7 +246,8 @@ class PytestAdapter(OutputAdapter):
                     kind="section_start",
                     section=fname,
                     payload={"v": "section_start", "name": fname, "synth": "pytest"},
-                    suite_counts=counts if self._counts else None,
+                    # Report totals once per invocation, even for many files.
+                    suite_counts=counts if not out else None,
                 )
             )
 

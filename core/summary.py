@@ -19,7 +19,7 @@ def _build_test_summary(
     parser_used: str,
     terminal: bool,
     failed_names: list[str],
-    suite_counts: tuple[int, int, int] | None = None,
+    suites: list[tuple[int, int, int]],
 ) -> dict[str, Any]:
     """Normalize Go and pytest results for status and section drill-down.
 
@@ -32,10 +32,13 @@ def _build_test_summary(
     per_test_known = False
     failures: list[dict[str, Any]] = []
     slowest: list[dict[str, Any]] = []
+    occurrences: dict[str, int] = {}
+    next_calls: list[dict[str, Any]] = []
 
     for sec in sections:
+        occurrences[sec.name] = occurrences.get(sec.name, 0) + 1
         m = sec.metrics or {}
-        if suite_counts is None and "testsPass" in m:
+        if not suites and "testsPass" in m:
             counts = (m["testsPass"], m.get("testsFail", 0), m.get("testsSkip", 0))
             if all(isinstance(n, int) and n >= 0 for n in counts):
                 per_test_known = True
@@ -68,6 +71,16 @@ def _build_test_summary(
                 "toLine": sec.line_end if sec.line_end is not None else sec.line_start,
             }
 
+            if failing_tests or sec.status == "failed":
+                args: dict[str, Any] = {"runId": run_id, "name": sec.name}
+                if occurrences[sec.name] > 1:
+                    args["occurrence"] = occurrences[sec.name]
+                    log_ref["occurrence"] = occurrences[sec.name]
+                next_calls.append({
+                    "tool": f"{PREFIX}_section",
+                    "args": args,
+                    "purpose": f"Full output for failed package {sec.name}.",
+                })
             if failing_tests:
                 for tname in failing_tests:
                     detail = detail_by_test.get(tname, [])
@@ -115,8 +128,8 @@ def _build_test_summary(
         "packages": packages,
     }
 
-    if suite_counts is not None:
-        total_pass, total_fail, total_skip = suite_counts
+    if suites:
+        total_pass, total_fail, total_skip = map(sum, zip(*suites))
         per_test_known = True
     tests_block: dict[str, Any] = {
         "perTestCountsAvailable": per_test_known,
@@ -133,26 +146,11 @@ def _build_test_summary(
     summary["tests"] = tests_block
 
     # Inline failures (bounded), then advertise drill-downs for the rest.
-    next_calls: list[dict[str, Any]] = []
     if failures:
         inlined = failures[:TEST_FAILURES_INLINE_CAP]
         summary["failures"] = inlined
         if len(failures) > TEST_FAILURES_INLINE_CAP:
             summary["failuresTruncated"] = len(failures) - TEST_FAILURES_INLINE_CAP
-        # One drill-down per distinct failed package (dedup, preserve order).
-        seen_pkgs: set[str] = set()
-        for f in failures:
-            pkg = f["package"]
-            if pkg in seen_pkgs:
-                continue
-            seen_pkgs.add(pkg)
-            next_calls.append(
-                {
-                    "tool": f"{PREFIX}_section",
-                    "args": {"runId": run_id, "name": pkg},
-                    "purpose": f"Full output for failed package {pkg}.",
-                }
-            )
         summary["nextCalls"] = next_calls
 
     # Status: distinguish real outcomes so an agent never misreads a clean
@@ -167,7 +165,7 @@ def _build_test_summary(
         # terminal say whether the process is done; this says the test
         # outcome is still open.
         summary["status"] = "incomplete" if terminal else "running"
-    elif suite_counts == (0, 0, 0):
+    elif suites and not (total_pass or total_fail or total_skip):
         summary["status"] = "no_tests"
     elif per_test_known and total_pass > 0:
         summary["status"] = "passed"

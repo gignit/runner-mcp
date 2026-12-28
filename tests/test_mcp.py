@@ -1230,6 +1230,23 @@ FAIL"""
         self.assertEqual(data["result"], "success")
         self.assertEqual(data["testSummary"]["tests"]["passed"], 2)
 
+    def test_pytest_multiple_invocations_keep_separate_results(self):
+        for output in (
+            "1 passed in 0.1s\n2 failed in 0.2s",
+            "a.py::test_a PASSED\n1 passed in 0.1s\n"
+            "a.py::test_a FAILED\nb.py::test_b FAILED\n2 failed in 0.2s",
+        ):
+            data = self.call("runner_start", cmd=self.script(f"print({output!r})"))
+            summary = data["testSummary"]
+            self.assertEqual(summary["tests"], dict(perTestCountsAvailable=True, passed=1, failed=2, skipped=0))
+            args = summary["nextCalls"][0]["args"]
+            self.assertEqual(args["occurrence"], 2)
+            self.assertEqual(self.call("runner_section", **args)["section"]["status"], "failed")
+        output = "a.py::test_a PASSED\n1 passed in 0.1s\nb.py::test_b FAILED"
+        data = self.call("runner_start", cmd=self.script(f"print({output!r})"))
+        self.assertEqual(data["testSummary"]["tests"]["failed"], 1)
+        self.assertEqual(data["testSummary"]["packages"]["incomplete"], 1)
+
     def test_quiet_pytest_keeps_totals_and_failure_location(self):
         output = """..Fs
 =========================== short test summary info ============================

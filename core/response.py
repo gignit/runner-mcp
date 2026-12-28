@@ -170,7 +170,7 @@ def _build_status_response(
         response["testSummary"] = _build_test_summary(
             run_id=meta["runId"],
             terminal=terminal,
-            suite_counts=source.suite_counts,
+            suites=[e.suite_counts for e in events if e.suite_counts is not None],
             sections=sections,
             parser_used=parser_used,
             failed_names=failed_names,
