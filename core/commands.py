@@ -36,179 +36,150 @@ _FILTER_TOOLS = {
 }
 
 
-def analyze_command(cmd: str) -> dict[str, Any]:
-    """Inspect a command WITHOUT modifying it.
-
-    Returns a dict describing the shell patterns present so cmd_start can
-    decide whether to gate the command and how to guide the agent:
-
-        {
-          "filterPipes": ["grep", "tail"],   # trailing pipe-to-filter tools
-          "logicCount": 2,                    # number of &&/||/; -joined cmds
-          "multiStep": True,                  # logicCount >= 2
-          "shouldGate": True,                 # filterPipes OR multiStep
-        }
-
-    We never execute or rewrite; this is detection only.
-    """
-    result: dict[str, Any] = {
-        "filterPipes": [],
-        "logicCount": 1,
-        "multiStep": False,
-        "shouldGate": False,
-        "logicSteps": [],
-        "logicOps": [],
-    }
-    if not cmd or not cmd.strip():
-        return result
-
-    # Minimal quote-aware splitter (detection only -- never mutates).
-    def split_top(s: str, twochar: set[str], onechar: set[str]) -> list[str]:
-        out: list[str] = []
-        buf: list[str] = []
-        in_s = in_d = False
-        i = 0
-        while i < len(s):
-            c = s[i]
-            if c == "'" and not in_d:
-                in_s = not in_s
-                buf.append(c)
-            elif c == '"' and not in_s:
-                in_d = not in_d
-                buf.append(c)
-            elif c == "\\" and not in_s and i + 1 < len(s):
-                buf.append(c)
-                buf.append(s[i + 1])
-                i += 2
+def _split_shell(cmd: str, operators: set[str]) -> tuple[list[str], list[str]]:
+    """Keep the original text of each step. Only split outside shell quotes."""
+    parts, ops = [], []
+    quote = ""
+    i = start = 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        else:
+            op = cmd[i:i + 2] if cmd[i:i + 2] in operators else c
+            if op in operators:
+                part = cmd[start:i].strip()
+                if part:
+                    parts.append(part)
+                    ops.append(op)
+                i += len(op)
+                start = i
                 continue
-            elif not in_s and not in_d and i + 1 < len(s) and (s[i] + s[i + 1]) in twochar:
-                out.append("".join(buf))
-                buf = []
-                i += 2
-                continue
-            elif not in_s and not in_d and c in onechar:
-                out.append("".join(buf))
-                buf = []
-                i += 1
-                continue
-            else:
-                buf.append(c)
+        i += 1
+    if tail := cmd[start:].strip():
+        parts.append(tail)
+    return parts, ops
+
+
+def _command_words(segment: str) -> list[str]:
+    """Look through assignments and common transparent command prefixes."""
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return []
+    i = 0
+    while i < len(words):
+        name = os.path.basename(words[i])
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]):
             i += 1
-        out.append("".join(buf))
-        return out
+        elif name == "command":
+            i += 1
+            while i < len(words) and words[i] in ("-p", "--"):
+                i += 1
+        elif name == "env":
+            i += 1
+            while i < len(words):
+                if words[i] in ("-u", "--unset", "-C", "--chdir"):
+                    i += 2
+                elif words[i] in ("-i", "--ignore-environment", "--"):
+                    i += 1
+                else:
+                    break
+        else:
+            return [name, *words[i + 1:]]
+    return []
 
-    def first_tok(seg: str) -> str:
-        try:
-            toks = shlex.split(seg.strip(), posix=True)
-        except ValueError:
-            return ""
-        for t in toks:
-            if "=" in t and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+
+def analyze_command(cmd: str, depth: int = 0) -> dict[str, Any]:
+    """Detect common ways to hide output or exit status. Never rewrite a command."""
+    steps, ops = _split_shell(cmd, {"&&", "||", ";", "\n"})
+    filters = []
+    wrapped = False
+    for step in steps:
+        segments, _ = _split_shell(step, {"|"})
+        for index, segment in enumerate(segments):
+            words = _command_words(segment)
+            if not words:
                 continue
-            return os.path.basename(t)
-        return ""
+            if index and words[0] in _FILTER_TOOLS:
+                filters.append(words[0])
+            # Only inspect obvious local shell programs. SSH arguments,
+            # ordinary quoted text and script filenames remain opaque.
+            if (depth < 3 and len(words) >= 3 and words[0] in {"bash", "sh", "dash", "zsh"}
+                    and re.fullmatch("-[a-zA-Z]*c", words[1])):
+                inner = analyze_command(words[2], depth + 1)
+                filters.extend(inner["filterPipes"])
+                wrapped |= inner["shouldGate"]
+    return dict(filterPipes=filters, logicSteps=steps, logicOps=ops, wrapped=wrapped,
+                shouldGate=bool(filters or wrapped or len(steps) > 1))
 
-    logic_parts = split_top(cmd, {"&&", "||"}, {";"})
-    logic_parts = [p for p in logic_parts if p.strip()]
-    result["logicCount"] = len(logic_parts)
-    result["multiStep"] = len(logic_parts) >= 2
-    # Record the individual steps and which chain operators actually appear, so
-    # the gate message can NAME the operator and show the exact split into
-    # separate runner_start calls (the #1 request from agents who kept
-    # re-learning the rule).
-    result["logicSteps"] = [p.strip() for p in logic_parts]
-    ops_present: list[str] = []
-    for op in ("&&", "||", ";"):
-        # detect at top level only (reuse split_top: if splitting on just this
-        # operator yields >1 part, it is present outside quotes)
-        two = {op} if op in ("&&", "||") else set()
-        one = {op} if op == ";" else set()
-        if len(split_top(cmd, two, one)) > 1:
-            ops_present.append(op)
-    result["logicOps"] = ops_present
 
-    filters: list[str] = []
-    for part in logic_parts:
-        pipe_segs = split_top(part, set(), {"|"})
-        pipe_segs = [s for s in pipe_segs if s.strip()]
-        for seg in pipe_segs[1:]:  # segments AFTER the producer
-            tok = first_tok(seg)
-            if tok in _FILTER_TOOLS:
-                filters.append(tok)
-    result["filterPipes"] = filters
-
-    result["shouldGate"] = bool(filters) or result["multiStep"]
-    return result
+def _suggest_split(analysis: dict, cwd: Path) -> list[dict]:
+    """Only offer calls for independent commands or a literal leading cd."""
+    steps, ops = analysis["logicSteps"], analysis["logicOps"]
+    if (analysis["wrapped"] or analysis["filterPipes"] or len(steps) < 2
+            or len(ops) != len(steps) - 1 or len(set(ops)) != 1):
+        return []
+    if any(re.search(r"[$`#(){}<>|&]|\\\n", step) for step in steps):
+        return []
+    if len(steps) == 2 and ops == ["&&"] and steps[0].startswith("cd ") and os.name != "nt":
+        words = _command_words(steps[0])
+        if (len(words) != 2 or words[1].startswith(("-", "~"))
+                or not re.fullmatch(r"[\w./ -]+", words[1])):
+            return []
+        directory = cwd / words[1]
+        try:
+            if not directory.is_dir() or directory.resolve() != directory.absolute():
+                return []
+        except (OSError, RuntimeError):
+            return []
+        cwd, steps = directory, steps[1:]
+    # Shell builtins, substitutions and assignments can carry state between
+    # steps. Offer the script instead of a plausible but incorrect sequence.
+    stateful = set(
+        "cd export unset set source . pushd popd eval exec trap read alias umask exit return "
+        "ulimit declare typeset shift for if while case until do then else".split()
+    )
+    for step in steps:
+        words = _command_words(step)
+        if (not words or words[0] in stateful or re.match(r"\w+=", step)
+                or analyze_command(step)["shouldGate"]):
+            return []
+    return [dict(tool="runner_start", cmd=step, cwd=str(cwd)) for step in steps]
 
 
 def _build_command_gate(cmd: str, analysis: dict[str, Any], cwd: Path) -> dict[str, Any]:
     """Suggest independent steps or a script without modifying the command."""
-    run_root = find_run_root(cwd)
-    scripts_dir = run_root / "scripts"
+    scripts_dir = find_run_root(cwd) / "scripts"
     task = scripts_dir / "task.sh"
-    filters = analysis.get("filterPipes") or []
-    multi = analysis.get("multiStep")
-
-    if filters and not multi:
-        why = (
-            f"Your command pipes into filter/pager tool(s) "
-            f"({', '.join(sorted(set(filters)))}). runner already captures the "
-            f"FULL output and gives you runner_grep / runner_section / the auto "
-            f"stdout, so the pipe both hides output from runner's adapters "
-            f"and isn't needed."
-        )
-        fix = (
-            "Re-run just the producer command (drop the trailing filter pipe), "
-            "then filter the captured output with runner_grep or runner_section."
-        )
-    else:
-        ops = analysis.get("logicOps") or []
-        steps = analysis.get("logicSteps") or []
-        # Name the offending operator(s) explicitly up front -- agents reported
-        # re-learning the rule because the message never said WHICH operator or
-        # HOW to split. e.g. "chain operator '&&' detected".
-        op_label = (
-            f"chain operator {ops[0]!r} detected"
-            if len(ops) == 1
-            else "chain operators " + ", ".join(f"{o!r}" for o in ops) + " detected"
-        )
-        why = (
-            f"{op_label}: your command joins {analysis.get('logicCount')} steps "
-            f"with && / || / ; . As one line you lose per-step visibility (which "
-            f"step failed, how long each took) and must escape quotes/pipes across "
-            f"the whole thing. Pick ONE of the two fixes below."
-        )
-        fix = (
-            "Split the chain -- run each step as its OWN runner_start "
-            "(recommended for a few steps), OR put the steps in a reusable script "
-            "and run that (best for repeated/complex work). Both give you "
-            "structured per-step status for free."
-        )
-
+    reasons = []
+    if analysis["filterPipes"]:
+        names = ", ".join(sorted(set(analysis["filterPipes"])))
+        reasons.append(f"Piping into {names} can hide output and the producer's exit code.")
+    if len(analysis["logicSteps"]) > 1:
+        labels = ", ".join(dict.fromkeys(repr(op) for op in analysis["logicOps"]))
+        reasons.append(f"Command chain ({labels}) obscures individual results.")
+    if analysis["wrapped"]:
+        reasons.append("The local shell wrapper contains a gated command.")
     payload: dict[str, Any] = {
-        "error": "command gated (not run): use runner the productive way",
-        "encouragement": (
-            "You're using the right tool -- runner is the encouraged way to run "
-            "builds, tests, servers, and scripts (don't fall back to raw bash). "
-            "This is just the correct usage pattern."
-        ),
-        "why": why,
-        "fix": fix,
+        "error": "command gated (not run)",
+        "why": " ".join(reasons),
+        "fix": "Run the producer directly with runner_start and search with runner_grep. "
+               "Use a script for shared state or dependent steps. Preserve exit codes.",
     }
-
-    # For a chain, show the EXACT split into separate runner_start calls as the
-    # first, most direct option -- so an agent can act without re-deriving it.
-    if multi:
-        steps = analysis.get("logicSteps") or []
+    calls = _suggest_split(analysis, cwd)
+    if calls:
+        condition = {"&&": "Continue only on success.", "||": "Continue only on failure."}
         payload["optionA_splitIntoSeparateRunnerStarts"] = {
-            "note": (
-                "Preserve the original conditions. For && continue on success, "
-                "for || continue on failure. Separate runs "
-                "do NOT share shell state -- if a later step depends on a `cd` or "
-                "an env var set by an earlier one, fold that into the step's own "
-                "cmd (or use cwd=), or use option B."
-            ),
-            "calls": [{"tool": "runner_start", "cmd": s, "cwd": str(cwd)} for s in steps],
+            "note": "Check cwd before submitting. Separate calls do not share shell state. "
+                    + condition.get(analysis["logicOps"][0], "Check each exit code before continuing."),
+            "calls": calls,
         }
     payload["optionB_scriptWorkflow"] = {
         "note": (

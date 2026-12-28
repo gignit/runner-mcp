@@ -169,7 +169,9 @@ The [agent guide](docs/GUIDE.md) is also available through `runner_guide`
 and the MCP resource `runner://guide`. The examples below use MCP tool
 names and arguments. A blocking call waits up to 540 seconds. Clients may
 end their own waits earlier. Use `blocking: false` for long jobs if your
-client has a shorter timeout.
+client has a shorter timeout. If you lose a call before receiving its ID,
+check `runner_list { limit: 20 }` before retrying. Include completed runs,
+widen the search as needed and check the intended ID with `runner_status`.
 
 ### 1. Client / server dev loop (background services)
 
@@ -421,8 +423,14 @@ executing:
 1. **Filter/pager pipes** (`| grep`, `| tail`, `| head`, ...) -- redundant
    (the runner already captures everything; use `runner_grep` /
    `runner_section` / `stdout`) and they hide output from the adapters.
-2. **Multi-step chains** (`&&` / `||` / `;`) -- the gate names the operator
-   and returns the exact per-step split or the `.runner/scripts/` workflow.
+2. **Multi-step chains** joined by `&&`, `||`, `;` or unquoted newlines.
+   Review suggested calls and preserve the original success or failure
+   conditions. A simple `cd worker && pwd` can use `pwd` with an explicit
+   `cwd`. Use a script if steps share shell state.
+
+Detection covers common `command`, `env` and local `bash -c` or `sh -c`
+forms. It is a heuristic. Quoted SSH commands remain intact. Keep complex
+inline programs in a script with arguments or an input file.
 
 Why gate instead of silently rewriting? Executing a rewritten command is
 unsafe -- a mis-parse could turn a benign command into a destructive one

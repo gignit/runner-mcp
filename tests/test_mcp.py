@@ -131,6 +131,32 @@ class StdioTests(unittest.TestCase):
         self.assertIn("matches", self.call("runner_grep", runId=data["runId"], pattern="hello"))
         self.assertEqual(len(self.call("runner_purge", result="failed")["purged"]), 1)
 
+    @unittest.skipIf(os.name == "nt", "POSIX command syntax")
+    def test_gate_protects_exit_status_and_offers_usable_cwd(self):
+        key = "optionA_splitIntoSeparateRunnerStarts"
+        for cmd in (
+            "false | command tail -1", "false | env FOO=1 tail -1",
+            "env bash -lc 'false | tail -1'", "sh -c 'false; echo done'",
+            "printf start && false | tail -1", "export X=1 && printenv X",
+            "cd missing && pwd", "cd worker || pwd", "false && true || echo failed",
+        ):
+            with self.subTest(cmd=cmd):
+                refused = self.call("runner_start", cmd=cmd, allow_error=True)
+                self.assertEqual(refused["yourCommand"], cmd)
+                self.assertNotIn(key, refused)
+                self.assertIn("runner_helpers", refused["optionB_scriptWorkflow"]["helpersTool"])
+        self.assertEqual(self.call("runner_list"), [])
+        worker = self.root / "my worker"
+        worker.mkdir()
+        gate = self.call("runner_start", cmd="cd 'my worker' && pwd", allow_error=True)
+        call, = gate[key]["calls"]
+        self.assertEqual(call["cwd"], str(worker))
+        self.assertIn(str(worker), str(self.call(**call)["stdout"]))
+        cmd = "false\nprintf done"
+        gate = self.call("runner_start", cmd=cmd, allow_error=True)
+        self.assertEqual([self.call(**step)["exitCode"] for step in gate[key]["calls"]], [1, 0])
+        self.assertEqual(self.call("runner_start", cmd=cmd, noScrub=True)["exitCode"], 0)
+
     def test_parallel_names_and_restarts(self):
         for i in range(4):
             self.send(

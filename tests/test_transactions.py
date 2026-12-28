@@ -76,6 +76,15 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(record["result"], "failed")
                 self.assertEqual(record["fatalMsg"], str(error))
 
+    def test_gate_leaves_ordinary_arguments_and_remote_commands_alone(self):
+        for cmd in (
+            "ssh host 'cd project && make | tail'", "python3 -c 'a = 1\nprint(a)'",
+            "printf 'one\ntwo | tail'", "printf foo | python3 consume.py",
+            "printf foo \\\n bar", "bash build.sh", "echo a\\|tail", "echo ok\n",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(commands.analyze_command(cmd)["shouldGate"])
+
     def test_pipe_capture_partial_write_and_failure(self):
         class ShortWriter(io.BytesIO):
             def write(self, data):
