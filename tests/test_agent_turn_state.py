@@ -263,7 +263,7 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
 class RunningTurnTests(AgentRunCase):
     def test_incomplete_tool_output_cannot_interrupt_a_live_turn(self):
         partial = '{"type":"item.completed","item":{"aggregated_output":"api error: rate limit'
-        for name in ("claude", "codex", "opencode", "copilot"):
+        for name in settings._agents_module().names():
             with self.subTest(name=name):
                 rdir = self.make_run("null\n[]\n" + partial, pid=self.live_pid())
                 storage._atomic_write_json(

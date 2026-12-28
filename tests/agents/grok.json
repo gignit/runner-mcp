@@ -1,0 +1,16 @@
+{
+  "flags": ["-p", "--output-format", "streaming-messages-json", "--always-approve", "--verbatim"],
+  "session": "019fa2b2-15f4-7a40-8d16-e3977765d17e",
+  "progress": [
+    {"type": "system", "subtype": "init", "session_id": "$SID"},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "read", "input": {"path": "x"}}]}}
+  ],
+  "success": [
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "$REPLY"}]}},
+    {"type": "result", "subtype": "success", "result": "$REPLY", "usage": {"input_tokens": 4, "output_tokens": 3}}
+  ],
+  "error": [
+    {"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["fixture failure"]}
+  ]
+}

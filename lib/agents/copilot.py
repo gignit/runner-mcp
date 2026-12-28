@@ -98,7 +98,8 @@ def _events(rdir: Path, offset: int = 0):
 def extract(rdir: Path) -> dict:
     summary = dict(sessionId=None, lastReason=None, lastTokens=None, toolCallCount=0)
     for kind, data in _events(rdir):
-        if kind in ("session.start", "result") and looks_like_session_id(data.get("sessionId")):
+        if (summary["sessionId"] is None and kind in ("session.start", "result")
+                and looks_like_session_id(data.get("sessionId"))):
             summary["sessionId"] = data["sessionId"]
         if kind == "tool.execution_start":
             summary["toolCallCount"] += 1

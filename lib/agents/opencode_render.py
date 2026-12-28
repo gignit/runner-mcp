@@ -74,7 +74,7 @@ def main() -> int:
         ptype = part.get("type", "")
         # Stdout gets ONLY conversational text parts.
         if kind == "text" or ptype == "text":
-            text = (part.get("text") or "").rstrip()
+            text = part["text"].rstrip() if isinstance(part.get("text"), str) else ""
             if text:
                 sys.stdout.write(text + "\n")
                 sys.stdout.flush()

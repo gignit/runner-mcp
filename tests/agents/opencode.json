@@ -1,0 +1,18 @@
+{
+  "flags": ["run", "--format", "json"],
+  "session": "ses_fixture",
+  "progress": [
+    {"type": "step_start", "sessionID": "$SID", "part": {"type": "step-start"}},
+    {"type": "tool_use", "part": {"type": "tool", "tool": "read", "state": {"status": "completed"}}}
+  ],
+  "success": [
+    {"type": "step_finish", "part": {"type": "step-finish", "reason": "tool-calls"}},
+    {"type": "step_start", "part": {"type": "step-start"}},
+    {"type": "text", "part": {"type": "text", "text": 23}},
+    {"type": "text", "part": {"type": "text", "text": "$REPLY"}},
+    {"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}}
+  ],
+  "error": [
+    {"type": "error", "error": {"name": "APIError", "data": {"message": "fixture failure"}}}
+  ]
+}

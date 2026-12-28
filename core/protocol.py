@@ -35,7 +35,7 @@ def describe(name):
         fields[key], options[key] = field, flag
     if command == "agent":
         fields["listModels"] = dict(type="boolean", description=hints["listModels"])
-        fields["agent"].update(enum=agents.names(), description=agents.description())
+        fields["agent"].update(enum=agents.available(), description=agents.description())
     schema = dict(type="object", properties=fields, required=required, additionalProperties=False)
     return dict(name=name, description=description, inputSchema=schema), command, options
 

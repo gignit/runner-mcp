@@ -10,57 +10,8 @@ from core import (
 )
 from lib import agents
 from lib.agents import copilot
-from lib.agents.common import session_matcher
 
 SESSION = "32f28ccd-2e37-489d-b108-1a666c56a927"
-
-
-class RegistryTests(unittest.TestCase):
-    def test_registered_backends_expose_common_interface(self):
-        self.assertIn(agents.DEFAULT_AGENT, agents.names())
-        for name in agents.names():
-            with self.subTest(agent=name):
-                plugin = agents.get(name)
-                for method in (
-                    "command",
-                    "turn_args",
-                    "render_command",
-                    "validate_model",
-                    "extract",
-                    "compact_view",
-                    "find_session",
-                    "looks_like_session_id",
-                    "available_models",
-                ):
-                    self.assertTrue(callable(getattr(plugin, method)))
-                self.assertFalse(plugin.looks_like_session_id("../invalid"))
-
-    def test_incomplete_plugin_fails_at_registration(self):
-        with (
-            patch.dict(agents.AGENT_REGISTRY, incomplete="fixture"),
-            patch.dict(agents.errors),
-            patch.dict("sys.modules", {"lib.agents.incomplete": object()}),
-        ):
-            self.assertIsNone(agents.get("incomplete"))
-            self.assertIn("turn_args", agents.errors["incomplete"])
-
-    def test_new_plugin_adopts_custom_id_without_core_changes(self):
-        class Plugin:
-            MODELS_NOTE = "fixture"
-            command = turn_args = render_command = available_models = validate_model = extract = compact_view = lambda *args: None
-            looks_like_session_id = staticmethod(session_matcher(r"demo-\d+"))
-
-            @staticmethod
-            def find_session(value, cwd):
-                return {"projectDir": cwd, "sameProject": True}
-
-        with (
-            patch.dict(agents.AGENT_REGISTRY, demo="demo"),
-            patch.dict("sys.modules", {"lib.agents.demo": Plugin}),
-        ):
-            resolve = conversations._resolve_session_adoption
-            self.assertEqual(resolve(agents, "demo-123", None, "/tmp")["runtime"], "demo")
-            self.assertIn("error", resolve(agents, "demo-123x", "demo", "/tmp"))
 
 
 class CopilotTests(unittest.TestCase):

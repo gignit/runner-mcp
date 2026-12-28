@@ -1,0 +1,17 @@
+{
+  "flags": ["--stream", "off", "--output-format", "json", "--allow-all-tools"],
+  "session": "019fa2b2-15f4-7a40-8d16-e3977765d17e",
+  "progress": [
+    {"type": "session.start", "data": {"sessionId": "$SID"}},
+    {"type": "tool.execution_start", "data": {"toolCallId": "1", "toolName": "read"}}
+  ],
+  "success": [
+    {"type": "tool.execution_complete", "data": {"toolCallId": "1", "success": true}},
+    {"type": "assistant.message", "data": {"content": "$REPLY"}},
+    {"type": "result", "sessionId": "$SID", "exitCode": 0}
+  ],
+  "error": [
+    {"type": "session.error", "data": {"message": "fixture failure"}},
+    {"type": "result", "exitCode": 1}
+  ]
+}

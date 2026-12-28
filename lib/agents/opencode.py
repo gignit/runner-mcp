@@ -238,7 +238,7 @@ def extract(rdir: Path) -> dict[str, Any]:
                     # here -- the agent reads it directly out of stderr.log.
                     continue
                 sid = ev.get("sessionID")
-                if isinstance(sid, str) and sid and out["sessionId"] is None:
+                if looks_like_session_id(sid) and out["sessionId"] is None:
                     out["sessionId"] = sid
                 kind = ev.get("type", "")
                 part = ev.get("part") or {}
@@ -248,7 +248,7 @@ def extract(rdir: Path) -> dict[str, Any]:
                 if kind == "tool_use" or ptype == "tool":
                     out["toolCallCount"] += 1
                 if kind == "step_finish" or ptype == "step-finish":
-                    toks = part.get("tokens") or {}
+                    toks = part["tokens"] if isinstance(part.get("tokens"), dict) else {}
                     if toks.get("total") is not None:
                         out["lastTokens"] = toks["total"]
                     if part.get("reason"):
@@ -366,7 +366,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 if kind == "step_start" or ptype == "step-start":
                     out.append({"kind": "step_start"})
                 elif kind == "step_finish" or ptype == "step-finish":
-                    toks = part.get("tokens") or {}
+                    toks = part["tokens"] if isinstance(part.get("tokens"), dict) else {}
                     out.append(
                         {
                             "kind": "step_finish",
@@ -375,13 +375,13 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         }
                     )
                 elif kind == "text" or ptype == "text":
-                    text = (part.get("text") or "").rstrip()
+                    text = part["text"].rstrip() if isinstance(part.get("text"), str) else ""
                     if text:
                         out.append({"kind": "text", "text": text})
                 elif kind == "tool_use" or ptype == "tool":
-                    state = part.get("state") or {}
-                    input_obj = state.get("input") or {}
-                    metadata = state.get("metadata") or {}
+                    state = part["state"] if isinstance(part.get("state"), dict) else {}
+                    input_obj = state["input"] if isinstance(state.get("input"), dict) else {}
+                    metadata = state["metadata"] if isinstance(state.get("metadata"), dict) else {}
                     description = (
                         part.get("title")
                         or metadata.get("description")
@@ -396,7 +396,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             "description": description,
                             "status": state.get("status", "?"),
                             "outputLines": _output_line_count(state.get("output")),
-                            "startedAtMs": (state.get("time") or {}).get("start"),
+                            "startedAtMs": (state["time"] if isinstance(state.get("time"), dict) else {}).get("start"),
                         }
                     )
                 elif kind == "error":
@@ -406,10 +406,10 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     # we'd report the turn as "successfully finished but
                     # somehow has no reply", and the caller would poll-bomb
                     # trying to figure out why.
-                    err = ev.get("error") or {}
-                    data = err.get("data") or {}
+                    err = ev["error"] if isinstance(ev.get("error"), dict) else {}
+                    data = err["data"] if isinstance(err.get("data"), dict) else {}
                     code = err.get("name") or "?"  # e.g. "APIError"
-                    msg = data.get("message") or err.get("message") or ""
+                    msg = str(data.get("message") or err.get("message") or "")
                     # Try to narrow the kind via responseBody (anthropic's
                     # rate_limit_error / overloaded_error / etc.) so the
                     # caller can choose how to react.

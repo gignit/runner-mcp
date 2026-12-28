@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from functools import cache
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -29,9 +30,10 @@ class AgentBackend(Protocol):
 
 
 def description() -> str:
-    return f"New conversations use agents.default ({DEFAULT_AGENT} unless configured). Continuations keep their backend. " + " ".join(
-        AGENT_REGISTRY.values()
-    )
+    return (
+        f"New conversations use agents.default ({DEFAULT_AGENT} unless configured). "
+        "Continuations keep their backend. "
+    ) + " ".join(AGENT_REGISTRY[name] for name in available())
 
 
 # Prepended to the FIRST turn of every sub-agent conversation (fresh or
@@ -52,25 +54,38 @@ def frame_first_turn(ask: str) -> str:
     return f"{SUB_AGENT_NOTE}\n\n{ask}"
 
 
+@cache
+def _load(name: str) -> AgentBackend:
+    plugin = importlib.import_module(f".{name}", __name__)
+    missing = [
+        method for method, member in vars(AgentBackend).items()
+        if not method.startswith("_") and callable(member) and not callable(getattr(plugin, method, None))
+    ]
+    if missing:
+        raise TypeError("Missing agent methods: " + ", ".join(missing))
+    if not isinstance(plugin, AgentBackend) or not isinstance(plugin.MODELS_NOTE, str):
+        raise TypeError("Expected a complete AgentBackend with a MODELS_NOTE string")
+    return plugin
+
+
 def get(name: str) -> AgentBackend | None:
     if name not in AGENT_REGISTRY or name in errors:
         return None
     try:
-        plugin = importlib.import_module(f".{name}", __name__)
-        missing = [name for name, member in vars(AgentBackend).items()
-                   if not name.startswith("_") and callable(member) and not callable(getattr(plugin, name, None))]
-        if missing:
-            raise TypeError("Missing agent methods: " + ", ".join(missing))
-        if not isinstance(plugin, AgentBackend) or not isinstance(plugin.MODELS_NOTE, str):
-            raise TypeError("Expected a complete AgentBackend with a MODELS_NOTE string")
-        return plugin
+        return _load(name)
     except Exception as error:
         errors[name] = f"{type(error).__name__}: {error}"
         return None
 
 
 def names() -> list[str]:
-    return sorted(AGENT_REGISTRY.keys())
+    """Every declared module, including broken ones for diagnostics."""
+    return sorted(AGENT_REGISTRY)
+
+
+def available() -> list[str]:
+    """Loadable plugins. The CLI may be available only at the destination."""
+    return [name for name in names() if get(name) is not None]
 
 
 # --- Turn-cursor helpers --------------------------------------------------

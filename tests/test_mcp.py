@@ -140,7 +140,8 @@ exec bash -c "$7"
 
     def test_catalog_and_worker(self):
         tools = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list")["tools"]}
-        self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
+        manifest = json.loads((ROOT / "lib/agents/registry.json").read_text())
+        self.assertEqual(sorted(manifest["agents"]), tools[AGENT]["properties"]["agent"]["enum"])
         self.assertIn("pytest", tools[PREFIX + "_start"]["properties"]["parser"]["enum"])
         fields = tools[PREFIX + "_start"]["properties"]
         self.assertIs(fields["bypassSanityFilter"]["default"], False)
@@ -1324,16 +1325,16 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         (workspace / ".git").mkdir(parents=True)
         for name in names:
             with self.subTest(agent=name):
-                sid = "ses_fixture" if name == "opencode" else str(uuid.uuid4())
+                fixture = json.loads((Path(__file__).parent / "agents" / (name + ".json")).read_text())
+                sid = fixture["session"]
                 cli = self.root / ("provider's fixture " + name)
                 self.config.write_text(json.dumps({"agents": {"executables": {name: str(cli)}}}))
                 cli.write_text(
                     f"#!{sys.executable}\n"
-                    + f"sid = {sid!r}\n"
+                    + f"sid = {sid!r}\nfixture = {fixture!r}\n"
                     + r"""
 import sys, json, os
 from pathlib import Path
-name = Path(sys.argv[0]).name.split()[-1]
 args = sys.argv[1:]
 assert all("fixture first" not in a and "fixture again" not in a for a in args)
 prompt = sys.stdin.read()
@@ -1344,29 +1345,18 @@ if "ssh fixture" in prompt:
 if "again" not in prompt or "ssh fixture" in prompt:
     expected /= "workspace"
 assert Path.cwd() == expected, Path.cwd()
-def emit(event):
-    print(json.dumps(event))
-emit(None)
-emit([])
+assert all(flag in args for flag in fixture["flags"]), args
+print("null")
+print("[]")
 reply = "continued" if any(sid in arg for arg in args) else "fresh"
-if name == "opencode":
-    emit(dict(type="step_start", sessionID=sid, part=dict(type="step-start")))
-    emit(dict(type="text", part=dict(type="text", text=reply)))
-    emit(dict(type="step_finish", part=dict(type="step-finish", reason="stop")))
-elif name == "claude":
-    assert "stream-json" in args
-    emit(dict(type="assistant", session_id=sid, message=dict(content=[dict(type="text", text=reply)])))
-    emit(dict(type="result", subtype="success", result=reply, session_id=sid))
-elif name == "codex":
-    emit(dict(type="thread.started", thread_id=sid))
-    emit(dict(type="item.completed", item=dict(type="agent_message", text=reply)))
-    emit(dict(type="turn.completed"))
-elif name == "copilot":
-    emit(dict(type="session.start", data=dict(sessionId=sid)))
-    emit(dict(type="assistant.message", data=dict(content=reply)))
-    emit(dict(type="result", exitCode=0, sessionId=sid))
-else:
-    raise AssertionError("Add native events for " + name)
+for event in fixture["progress"]:
+    print(json.dumps(event).replace("$SID", sid), flush=True)
+if prompt.endswith("fixture hold"):
+    import time
+    print("fixture waiting", file=sys.stderr, flush=True)
+    time.sleep(45)
+for event in fixture["success"]:
+    print(json.dumps(event).replace("$SID", sid).replace("$REPLY", reply))
 """
                 )
                 cli.chmod(0o755)
@@ -1395,6 +1385,20 @@ else:
                 self.assertEqual(
                     (workspace / RUN_DIR / rid / "prompts/1.md").read_text(), "fixture first"
                 )
+
+                # Steering replaces an active turn immediately, including after reconnect.
+                self.call(AGENT, runId=rid, ask="fixture hold", blocking=False, cwd=str(workspace))
+                self.jobs.add(rid)
+                ready = self.call("runner_wait_for", runId=rid, pattern="fixture waiting", stream="stderr")
+                self.assertEqual(ready["outcome"], "matched")
+                self.assertEqual(self.call("runner_status", runId=rid, wait=False)["agent"]["turnState"], "running")
+                redirected = self.call(AGENT, runId=rid, ask="fixture redirected", cwd=str(workspace))
+                self.assertEqual(redirected["agent"]["turn"], 4)
+                self.assertEqual(redirected["finalReply"]["text"], "continued")
+                self.jobs.remove(rid)
+                self.assertEqual(self.call("runner_grep", runId=rid, pattern="fresh")["matches"], [])
+                self.assertTrue(self.call("runner_grep", runId=rid, pattern="fresh", allTurns=True)["matches"])
+                self.assertEqual(self.call("runner_list", cwd=str(workspace))[0]["agent"]["turnState"], "complete")
 
                 # The same module must work without a usable local executable.
                 (self.root / name).symlink_to(cli)

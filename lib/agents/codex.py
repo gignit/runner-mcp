@@ -298,7 +298,7 @@ def extract(rdir: Path) -> dict[str, Any]:
                 if (
                     kind == "thread.started"
                     and not out["sessionId"]
-                    and isinstance(event.get("thread_id"), str)
+                    and looks_like_session_id(event.get("thread_id"))
                 ):
                     out["sessionId"] = event.get("thread_id")
                 if kind in ("item.started", "item.completed"):
