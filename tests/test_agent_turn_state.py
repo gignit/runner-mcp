@@ -261,6 +261,26 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
 
 
 class RunningTurnTests(AgentRunCase):
+    def test_recoverable_diagnostics_do_not_kill_a_live_provider(self):
+        warning = "warning: failed to refresh the model cache\n"
+        reconnect = ndjson({"type": "error", "message": "Reconnecting... 1/5"})
+        for name, diagnostic in (
+            ("codex", warning + reconnect),
+            ("claude", "API Error: 529 overloaded_error\n"),
+            ("grok", "HTTP 429 rate limit\n"),
+        ):
+            with self.subTest(agent=name):
+                rdir = self.make_run(diagnostic, pid=self.live_pid())
+                storage._atomic_write_json(rdir / settings.FILE_META, dict(self.meta(rdir), agentRuntime=name))
+                view = self.status(rdir, wait=False)
+                self.assertEqual(view["agent"]["turnState"], "running")
+                self.assertTrue(view["agent"]["backendErrors"])
+                self.assertIsNone(self.procs[-1].poll())
+                events = json.loads((Path(__file__).parent / "agents" / f"{name}.json").read_text())
+                with (rdir / settings.FILE_STDERR).open("a") as stream:
+                    stream.write(ndjson(*events["success"]).replace("$REPLY", "recovered"))
+                self.assertEqual(self.status(rdir, wait=False)["finalReply"]["text"], "recovered")
+
     def test_incomplete_tool_output_cannot_interrupt_a_live_turn(self):
         partial = '{"type":"item.completed","item":{"aggregated_output":"api error: rate limit'
         for name in settings._agents_module().names():

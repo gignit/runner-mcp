@@ -77,17 +77,19 @@ arguments into shell text inside `turn_args`. Runner quotes them at launch.
   starts fresh immediately and reports `agent.contextReset`.
 - Read from the latest `stderrByte` using `common._current_turn_byte_bounds`
   for the compact view. Previous completions cannot settle a new turn.
-  Search spans the current turn by default. `allTurns:true` searches the
-  full transcript. Missing or incomplete rows are not terminal evidence.
+  `runner_grep` searches the current turn by default. `allTurns:true` and
+  status grep label full-history matches. Missing or incomplete rows are
+  not terminal evidence.
 - Return `common.turn_view(progress, reply, interruption)`. Keep
   `tokensSoFar`, `lastReason` and `toolCallCount` consistent. Unknown usage
   stays unknown. Correlate tool starts and finishes by ID. Progress can
   include `currentActivity`, up to five recent calls, and diagnostics.
   Success returns `finalReply.text`, totals, and up to eight recent calls.
   An interruption includes `reason`, `code` and `kind`.
-- `terminal=True` asks for decisive evidence even while the CLI is alive.
-  A final result can precede cleanup. A transient diagnostic must not
-  interrupt a healthy run. A process exiting without an answer or explicit
+- `terminal` describes process exit. Report decisive turn events immediately,
+  even when `terminal=False`. A transient diagnostic such as a Codex
+  reconnect must not interrupt a healthy run. OpenCode's hard provider
+  errors can end a stuck retry. A process exiting without an answer or explicit
   interruption is failed. Use the shared lifecycle and scoreboard so MCP
   and TUI agree. Preserve native exit codes even through a renderer.
 

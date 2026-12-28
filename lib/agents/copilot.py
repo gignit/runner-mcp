@@ -175,7 +175,7 @@ def compact_view(rdir: Path, *, terminal: bool) -> dict:
             recentToolCalls=recent,
             backendErrors=errors or None,
         )
-    elif terminal and reason == "failed":
+    elif reason == "failed":
         error = dict(
             reason=errors[-1] if errors else "Copilot exited without a successful result",
             code="CopilotError",

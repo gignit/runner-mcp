@@ -347,7 +347,7 @@ _TRACING_LINE = re.compile(
 )
 
 
-def _parse_events(rdir: Path) -> list[dict[str, Any]]:
+def _parse_events(rdir: Path, *, terminal: bool) -> list[dict[str, Any]]:
     """Normalize the current turn's Codex JSONL events."""
     out: list[dict[str, Any]] = []
     path = rdir / "stderr.log"
@@ -377,7 +377,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             out.append({"kind": "backend_error", "text": raw[:240]})
                         continue
                     lowered = raw.lower()
-                    hard_error = any(
+                    diagnostic = any(
                         marker in lowered
                         for marker in (
                             "command not found",
@@ -391,8 +391,9 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             "rate limit",
                         )
                     )
-                    if hard_error:
+                    if diagnostic:
                         out.append({"kind": "backend_error", "text": raw[:240]})
+                    if diagnostic and terminal:
                         out.append(
                             {
                                 "kind": "backend_event_error",
@@ -449,7 +450,13 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         }
                     )
                 elif kind in ("turn.failed", "error"):
-                    out.append(_backend_error(event))
+                    error = _backend_error(event)
+                    # A generic error can be a reconnect notice. Only a
+                    # turn.failed event ends an otherwise live turn.
+                    if kind == "error" and not terminal:
+                        out.append({"kind": "backend_error", "text": error["message"]})
+                    else:
+                        out.append(error)
     except OSError:
         pass
     return out
@@ -521,8 +528,8 @@ def _interrupted(events: list[dict]) -> dict[str, Any] | None:
 
 
 def compact_view(rdir: Path, *, terminal: bool) -> dict:
-    events = _parse_events(rdir)
+    events = _parse_events(rdir, terminal=terminal)
     progress = live_progress(events)
     reply = final_reply(events)
-    error = _interrupted(events) if terminal and reply is None else None
+    error = _interrupted(events) if reply is None else None
     return turn_view(progress, reply, error)

@@ -592,5 +592,7 @@ def compact_view(rdir: Path, *, terminal: bool) -> dict:
     events = _parse_events(rdir)
     progress = live_progress(events)
     reply = final_reply(events)
-    error = _interrupted(events) if terminal and reply is None else None
+    # OpenCode can keep retrying a rejected request indefinitely. Its
+    # recognized hard failure signals must still settle a live turn.
+    error = _interrupted(events) if reply is None else None
     return turn_view(progress, reply, error)

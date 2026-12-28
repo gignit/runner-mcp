@@ -89,7 +89,7 @@ def _usage_total(usage: Any) -> int | None:
     return total if seen else None
 
 
-def _parse_events(rdir: Path) -> list[dict[str, Any]]:
+def _parse_events(rdir: Path, *, terminal: bool) -> list[dict[str, Any]]:
     """One-pass parser over the CURRENT TURN's slice of stderr.log NDJSON.
 
     Produces the same normalized event list shapes as
@@ -126,10 +126,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     continue
                 ev = event_object(raw)
                 if ev is None:
-                    # The provider's own stderr (free-form text).
-                    # Same classification approach as the opencode parser:
-                    # hard API failures fire the interrupt path, other
-                    # error-looking lines are captured as soft context.
+                    # Free-form stderr may precede a successful retry. A
+                    # structured result is decisive even before process exit.
                     text_lc = raw.lower()
                     # A retry is still in flight. A numeric ID containing a
                     # status code is not evidence of a terminal HTTP failure.
@@ -141,7 +139,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         or re.search(r"\b(?:http|status|error)[: ]+(401|429)\b", text_lc)
                         or "api error" in text_lc
                     )
-                    if is_hard_error:
+                    if is_hard_error and terminal:
                         if "rate limit" in text_lc or "429" in raw:
                             reason, kind_hint = "Rate limited", "rate_limit_error"
                         elif "overloaded" in text_lc:
@@ -157,7 +155,7 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             }
                         )
                         continue
-                    if "error:" in text_lc or "retry" in text_lc:
+                    if is_hard_error or "error:" in text_lc or "retry" in text_lc:
                         out.append({"kind": "backend_error", "text": raw[:240]})
                     continue
                 sid = ev.get("session_id")
@@ -341,8 +339,8 @@ def _interrupted(events: list[dict]) -> dict[str, Any] | None:
 
 
 def compact_view(rdir: Path, *, terminal: bool) -> dict:
-    events = _parse_events(rdir)
+    events = _parse_events(rdir, terminal=terminal)
     progress = live_progress(events)
     reply = final_reply(events)
-    error = _interrupted(events) if terminal and reply is None else None
+    error = _interrupted(events) if reply is None else None
     return turn_view(progress, reply, error)

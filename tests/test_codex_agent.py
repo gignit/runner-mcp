@@ -173,8 +173,7 @@ class CodexEventTests(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
-        # runner's blocking poll peeks with terminal=True and kills the run on
-        # an interrupt, so check that shape.
+        # A tracing warning stays diagnostic even after process exit.
         view = codex.compact_view(self.rdir, terminal=True)
         self.assertIsNone(view["interrupted"])
         progress = codex.compact_view(self.rdir, terminal=False)["progress"]

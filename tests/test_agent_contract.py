@@ -97,6 +97,8 @@ class RegistryTests(unittest.TestCase):
                 meta = {"agentTurnCursors": [{"stderrByte": 0}, {"stderrByte": path.stat().st_size}]}
                 (root / "meta.json").write_text(json.dumps(meta))
                 append("error")
+                live = module.compact_view(root, terminal=False)
+                self.assertIn("fixture failure", live["interrupted"]["reason"])
                 view = module.compact_view(root, terminal=True)
                 self.assertIsNone(view["finalReply"])
                 self.assertIn("fixture failure", view["interrupted"]["reason"])
