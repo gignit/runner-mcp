@@ -246,10 +246,11 @@ def resolve_entry(entry: Path) -> tuple[Path, dict] | None:
 
 def run_context(path: Path, meta: dict | None = None, viewer: Path | None = None) -> dict:
     """Remote is relative to the reader. Never persist it in shared metadata or cache."""
-    if path.parent == (viewer or project_root()):
-        return {}
     if meta is None:
         meta = _read_json(path / FILE_META) or {}
+    if path.parent == (viewer or project_root()):
+        cwd = meta.get("cwd")
+        return {"cwd": cwd} if cwd and cwd != str(Path.cwd()) else {}
     return {"remoteSession": True, "cwd": meta.get("cwd"), "runRoot": str(path)}
 
 

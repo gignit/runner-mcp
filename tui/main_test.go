@@ -422,6 +422,9 @@ func TestRemoteJobContext(t *testing.T) {
 	if strings.Contains(m.renderJobLine(0, m.jobs[0]), "↗") || strings.Contains(m.renderHeader(), "remote ") {
 		t.Fatal("local job marked as remote")
 	}
+	if !strings.Contains(m.renderHeader(), "/other/app") {
+		t.Fatal("missing local working directory")
+	}
 	m.jobs[0] = runSummary{State: "unavailable", RemoteSession: true, RemoteRunnerDir: "/offline/.runner"}
 	if isActiveRun(m.jobs[0]) || !strings.Contains(m.renderHeader(), "/offline/.runner") {
 		t.Fatal(m.renderHeader())

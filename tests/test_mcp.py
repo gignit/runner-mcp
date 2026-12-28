@@ -347,6 +347,50 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         self.assertTrue(run.is_dir())
         self.assertFalse(link.exists())
 
+    def test_same_name_services_recover_by_directory_and_endpoint(self):
+        from urllib.request import urlopen
+
+        services = {}
+        for name in ("frontend", "backend"):
+            directory = self.root / name
+            directory.mkdir()
+            (directory / "serve.py").write_text("""
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+server = HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+print(f"READY http://127.0.0.1:{server.server_port}", flush=True)
+server.serve_forever()
+""")
+            (directory / "index.html").write_text(name)
+            r = self.call("runner_start", name="dev", cwd=name,
+                          cmd=f'"{sys.executable}" serve.py', blocking=False)
+            self.jobs.add(r["runId"])
+            services[name] = r["runId"]
+            self.assertEqual(r["cwd"], str(directory))
+
+        def verify(name):
+            rid = services[name]
+            match = self.call("runner_wait_for", runId=rid, pattern="READY http")
+            self.assertEqual(match["outcome"], "matched")
+            status = self.call("runner_status", runId=rid, wait=False)
+            self.assertEqual(status["state"], "running")
+            self.assertEqual(status["cwd"], str(self.root / name))
+            self.assertNotIn("remoteSession", status)
+            with urlopen(status["endpoints"][0], timeout=3) as reply:
+                self.assertEqual(reply.read().decode(), name)
+            return status["pid"]
+
+        self.close()
+        self.connect()
+        front = verify("frontend")
+        back = verify("backend")
+        rows = self.call("runner_list", state="running", name="dev")
+        self.assertEqual({Path(row["cwd"]).name: row["runId"] for row in rows}, services)
+        restarted = self.call("runner_restart", runId=services["frontend"])
+        self.assertEqual(restarted["runId"], services["frontend"])
+        self.assertNotEqual(verify("frontend"), front)
+        self.assertTrue(self.call("runner_kill", runId=services["frontend"])["killed"])
+        self.assertEqual(verify("backend"), back)
+
     def test_detach_restart_kill_and_purge(self):
         data = self.call("runner_start", cmd=self.service(), noScrub=True, blocking=False)
         rid = data["runId"]
@@ -520,6 +564,13 @@ else:
         second = self.call(AGENT, runId=rid, ask="redirect")
         self.assertTrue(second["agent"]["processAlive"])
         self.assertEqual(second["finalReply"]["text"], "redirect")
+        row, = self.call("runner_list")
+        self.assertTrue(row["processLingering"])
+        self.assertNotIn("stalled", row)
+        self.assertEqual(row["agent"]["turnState"], "complete")
+        status = self.call("runner_status", runId=rid, wait=False)
+        self.assertTrue(status["terminal"])
+        self.assertEqual(status["finalReply"]["text"], "redirect")
         third = self.call(AGENT, runId=rid, ask="finish")
         self.assertEqual(third["agent"]["backendSessionId"], sid)
         self.assertEqual(third["agent"]["turn"], 3)

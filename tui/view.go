@@ -77,6 +77,8 @@ func (m model) renderHeader() string {
 				location = job.RemoteRunnerDir
 			}
 			parts = append(parts, warningStyle.Render("remote "+trimMiddle(location, max(12, m.width-30))))
+		} else if job.Cwd != "" {
+			parts = append(parts, mutedStyle.Render(trimMiddle(job.Cwd, max(12, m.width/3))))
 		}
 		if job.State != "unavailable" {
 			parts = append(parts, boldStyle.Render(trimMiddle(job.Name, 32)),
