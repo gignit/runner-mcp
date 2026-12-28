@@ -53,7 +53,7 @@ The installer places Runner in `$XDG_DATA_HOME/runner-mcp` (default
 before registering with OpenCode, Claude Code, Codex, GitHub Copilot and
 Grok. OpenCode 2 uses `mcp.servers` and earlier versions use `mcp`.
 The installer also checks for existing VS Code, Insiders and Cursor profiles.
-These are MCP clients. The four delegation backends are listed below.
+These are MCP clients. The delegation backends are listed below.
 Set `RUNNER_MCP_NO_REGISTER=1` to skip registration.
 
 Restart your MCP client. Ask it to call `runner_start` with `cmd: "echo hello"`,
@@ -186,12 +186,12 @@ Keep the host enabled until jobs are stopped. If an SSH connection fails,
 check the service on the host before starting another copy. A disconnected
 MCP client leaves the supervisor running, but a network outage can break SSH.
 
-Codex, Claude and OpenCode can run on the SSH host without Runner installed
+Every registered agent can run on an SSH host without Runner installed
 there. Install and authenticate the backend there. Send `remoteHost` and
 `cwd` on the first ask, then use the Runner ID for polling and follow-ups.
 A new ask interrupts an active turn. The backend session stays on the
 same host and in its original directory. Model discovery and adoption
-of existing native sessions are local. Copilot currently runs locally.
+of existing native sessions are local.
 
 ## Design and storage
 
@@ -250,17 +250,21 @@ a successful swap. Existing backups are left alone.
 
 ## Extending Runner
 
-Add a backend module under `lib/agents/`, implement the contract in
-`lib/agents/__init__.py` and register the name in `registry.json`.
-The backend owns native session matching, how to launch and resume, and
-how to interpret turn events. Add a fixture for both turns in
-`tests/test_mcp.py`. Client registration is a separate concern in
-`core/register.py`.
+See [Adding a Runner agent](docs/AGENT-BACKENDS.md) for the module
+contract, provider comparison, event semantics and integration tests.
+Register a backend in `lib/agents/registry.json`. Runner loads it from
+`lib/agents/<name>.py`. Each backend owns CLI invocation, session identity,
+models and event interpretation. The dispatcher, MCP schema and TUI
+use the shared contract. Client registration lives in `core/register.py`.
 
-To verify a local installation with two authenticated Copilot prompts, run
+To verify an installed payload, choose a comma-separated list of authenticated
+backends. This opt-in test sends two real prompts per backend, restarts
+the MCP server between turns and checks recall. It uses each CLI's normal
+model selection. It may incur usage charges and create native sessions.
 
 ```sh
-RUNNER_LIVE_COPILOT=1 RUNNER_TEST_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp" python3 tests/test_mcp.py -v
+RUNNER_LIVE_AGENTS=codex,copilot RUNNER_TEST_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/runner-mcp" \
+  python3 tests/test_mcp.py StdioTests.test_live_agents -v
 ```
 
 ## TUI interface (`runner-cli`)
@@ -509,18 +513,21 @@ For a complete or interrupted turn, `agent.turnDurationSec` estimates
 elapsed time from launch through the last provider log write, bounded
 by the process duration. Reading old results does not restart the clock.
 
-**Backends.** `agent: "opencode"` (built-in default), `"claude"`, `"codex"`, or `"copilot"`,
-chosen when the conversation starts; later turns stay on that backend.
+**Backends.** Choose `"opencode"` (built-in default), `"claude"`, `"codex"`,
+`"copilot"` or `"grok"` with `agent` on the first turn. Later turns stay
+on that backend.
 Each must be installed and authenticated. Model overrides use each
 backend's own naming (`provider/model` for opencode, an alias/id for
-claude, a slug for codex, a model ID or `auto` for Copilot).
+claude, a slug for codex, a model ID or `auto` for Copilot, or an ID from `grok models`).
 `listModels: true` reports catalog coverage. For Copilot it lists `auto`,
 and the CLI's `/model` command shows your account's choices. Claude runs
 unattended with `--dangerously-skip-permissions` and can discover the
 MCP servers configured for the CLI. Codex runs with `--dangerously-bypass-approvals-and-sandbox`. Copilot runs
-with `--allow-all-tools` and resumes the saved session by UUID.
+with `--allow-all-tools`. Grok runs with `--always-approve` and needs a CLI
+with verbatim stdin and `streaming-messages-json` support. Use `grok login`
+to authenticate. The integration targets Copilot CLI 1.0.129 and Grok Build 1.0.116.
 Sessions started outside runner can be adopted -- opencode `ses_...` ids
-and Claude/Codex/Copilot UUIDs, including from another project (resumed in their
+and Claude/Codex/Copilot/Grok UUIDs, including from another project (resumed in their
 original cwd).
 
 Sub-agents run unattended with the same file access as you, so **only use

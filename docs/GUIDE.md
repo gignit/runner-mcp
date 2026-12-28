@@ -9,7 +9,7 @@
 
 ## User settings and SSH
 
-Runner reads `~/.config/runner-mcp/config.json` per request. With `remoteHosts.enabled`, use `remoteHost` for an SSH alias. Runner changes to `cwd` on that host before running a command or Codex, Claude or OpenCode. Resolve output against `remote.cwd` there. Logs stay local. Use the same ID for status, restart, stop and follow-ups. After an SSH failure verify the service before relaunching.
+Runner reads `~/.config/runner-mcp/config.json` per request. With `remoteHosts.enabled`, use `remoteHost` for an SSH alias. Runner changes to `cwd` on that host before running a command or agent. Resolve output against `remote.cwd` there. Logs stay local. Use the same ID for status, restart, stop and follow-ups. After an SSH failure verify the service before relaunching.
 
 ## Output and scripts
 

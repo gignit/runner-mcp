@@ -1423,23 +1423,36 @@ for event in fixture["success"]:
                 self.assertEqual(ssh_two["remote"]["cwd"], str(workspace))
                 self.assertEqual(ssh_two["agent"]["backendSessionId"], sid)
 
-    @unittest.skipUnless(os.getenv("RUNNER_LIVE_COPILOT"), "opt in to two authenticated Copilot prompts")
-    def test_copilot(self):
-        token = str(uuid.uuid4())
-        one = self.call(AGENT, agent="copilot", ask=f"Remember {token}. Reply only READY. No tools.")
-        self.assertEqual(one.get("finalReply", {}).get("text"), "READY", one)
-        rid = one["runId"]
-        self.assertIn("error", self.call("runner_restart", runId=rid, allow_error=True))
+    @unittest.skipUnless(os.getenv("RUNNER_LIVE_AGENTS"), "opt in to authenticated agent turns")
+    def test_live_agents(self):
+        """Exercise selected real CLIs without changing their normal provider/model selection."""
+        names = [n.strip() for n in os.environ["RUNNER_LIVE_AGENTS"].split(",")]
+        manifest = json.loads((ROOT / "lib/agents/registry.json").read_text())
+        self.assertTrue(set(names) <= manifest["agents"].keys(), names)
         self.close()
+        # Some providers keep their selected model under XDG_STATE_HOME.
+        self.env.pop("XDG_STATE_HOME", None)
+        if "XDG_STATE_HOME" in os.environ:
+            self.env["XDG_STATE_HOME"] = os.environ["XDG_STATE_HOME"]
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         self.connect()
-        two = self.call(
-            AGENT, runId=rid, ask="Reply only with the code I gave you in my previous message. No tools."
-        )
-        self.assertEqual(two.get("finalReply", {}).get("text"), token, two)
-        self.assertEqual(two["agent"]["turn"], 2)
-        self.assertEqual(two["agent"]["backendSessionId"], one["agent"]["backendSessionId"])
-        self.assertEqual(two["runId"], rid)
-        print("Copilot recalled random UUID across server restart", rid, two["agent"]["backendSessionId"])
+        for name in names:
+            with self.subTest(agent=name):
+                token = str(uuid.uuid4())
+                one = self.call(AGENT, agent=name, ask=f"Remember {token}. Reply only READY. No tools.")
+                self.assertEqual(one.get("finalReply", {}).get("text"), "READY", one)
+                rid = one["runId"]
+                self.assertIn("error", self.call("runner_restart", runId=rid, allow_error=True))
+                self.close()
+                self.connect()
+                two = self.call(
+                    AGENT, runId=rid, ask="Reply only with the code from my previous message. No tools."
+                )
+                self.assertEqual(two.get("finalReply", {}).get("text"), token, two)
+                self.assertEqual(two["agent"]["turn"], 2)
+                self.assertEqual(two["agent"]["backendSessionId"], one["agent"]["backendSessionId"])
+                self.assertEqual(two["runId"], rid)
+                print(name, "recalled random UUID across server restart", rid)
 
 
 if __name__ == "__main__":
