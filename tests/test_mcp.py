@@ -1188,6 +1188,17 @@ FAIL"""
                 self.assertIn("NEEDLE", search["grep"]["matches"][0]["line"])
                 self.assertEqual(search["testSummary"]["nextCalls"], [follow])
 
+    def test_pytest_summary_does_not_consume_ordinary_logs(self):
+        line = "Retried 1 failed migration in 2s"
+        data = self.call("runner_start", cmd=self.script(f"print({line!r})"))
+        self.assertEqual(data["result"], "success")
+        self.assertNotIn("testSummary", data)
+        self.assertIn(line, data["stdout"][0])
+        output = "===== test session starts =====\n" + line + "\n===== 2 passed, 1 warning in 61.2s (0:01:01) ====="
+        data = self.call("runner_start", cmd=self.script(f"print({output!r})"))
+        self.assertEqual(data["result"], "success")
+        self.assertEqual(data["testSummary"]["tests"]["passed"], 2)
+
     def test_quiet_pytest_keeps_totals_and_failure_location(self):
         output = """..Fs
 =========================== short test summary info ============================

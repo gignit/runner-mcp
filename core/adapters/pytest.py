@@ -23,16 +23,17 @@ _PYTEST_PROGRESS = re.compile(r"^[.FsExX]+\s+\[\s*\d{1,3}%\]$")
 # Final result line. Two forms:
 #   banner (-v/default): "===== 1 failed, 10 passed in 145.68s ====="
 #   bare (-q):           "1 passed in 1.27s"
-# Capture the inner text (the count clauses + "in <dur>s") for both.
-_PYTEST_RESULT_RE = re.compile(r"^(?:=+\s+)?(.*?\bin\s+\d{1,12}(?:\.\d+)?s.*?)(?:\s+=+)?$")
-
-
-_PYTEST_COUNT_RE = re.compile(
-    r"(?<!\d)(\d{1,12})\s+(passed|failed|error|errors|skipped|xfailed|xpassed|deselected|warning|warnings)"
+# Match the entire summary. Prose like "Retried 1 failed migration in
+# 2s" must not turn a successful command into a failing pytest suite.
+_PYTEST_RESULT_RE = re.compile(
+    r"^(?:=+\s+)?(\d{1,12}\s+\w+(?:,\s+\d{1,12}\s+\w+)*)"
+    r"\s+in\s+(\d{1,12}(?:\.\d+)?)s(?:\s+\([^)]+\))?(?:\s+=+)?$"
 )
 
 
-_PYTEST_DUR_RE = re.compile(r"\bin\s+(\d{1,12}(?:\.\d+)?)s")
+_PYTEST_COUNT_RE = re.compile(
+    r"(?<!\d)(\d{1,12})\s+(passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)\b"
+)
 
 
 # The FAILURES banner opens the detailed traceback section; the "E   ..."
@@ -181,9 +182,7 @@ class PytestAdapter(OutputAdapter):
                     n, word = int(cm.group(1)), cm.group(2)
                     key = {"errors": "error", "warnings": "warning"}.get(word, word)
                     self._counts[key] = n
-                dm = _PYTEST_DUR_RE.search(body)
-                if dm:
-                    self._duration = float(dm.group(1))
+                self._duration = float(m.group(2))
                 return self._emit(line_no, fallback_at)
 
         return []
