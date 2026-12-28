@@ -11,8 +11,14 @@ import unittest
 import uuid
 from pathlib import Path
 
-AGENT = "research_and_code_assistant_agent"
 ROOT = Path(os.environ.get("RUNNER_TEST_ROOT", Path(__file__).resolve().parents[1])).resolve()
+
+
+PREFIX = (ROOT / "PREFIX").read_text().strip() if (ROOT / "PREFIX").exists() else "runner"
+RUN_DIR = "." + PREFIX
+AGENT = "research_and_code_assistant_agent"
+if PREFIX != "runner":
+    AGENT = PREFIX + "_" + AGENT
 
 
 class StdioTests(unittest.TestCase):
@@ -65,6 +71,10 @@ class StdioTests(unittest.TestCase):
         self.server.stdout.close()
 
     def send(self, msg):
+        if msg.get("method") == "tools/call":
+            params = msg["params"]
+            if params["name"].startswith("runner_"):
+                params["name"] = PREFIX + params["name"][6:]
         self.server.stdin.write(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n")
         self.server.stdin.flush()
 
@@ -86,8 +96,8 @@ class StdioTests(unittest.TestCase):
     def test_catalog_and_worker(self):
         tools = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list")["tools"]}
         self.assertIn("copilot", tools[AGENT]["properties"]["agent"]["enum"])
-        self.assertIn("pytest", tools["runner_start"]["properties"]["parser"]["enum"])
-        self.assertIn("Runner", self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"])
+        self.assertIn("pytest", tools[PREFIX + "_start"]["properties"]["parser"]["enum"])
+        self.assertIn("Runner", self.rpc("resources/read", uri=PREFIX + "://guide")["contents"][0]["text"])
         helpers = self.call("runner_helpers")
         self.assertEqual(helpers["guide"], str(ROOT / "docs/GUIDE.md"))
         compile(helpers["python"]["snippet"], "runner_helpers", "exec")
@@ -96,7 +106,7 @@ class StdioTests(unittest.TestCase):
             {
                 AGENT,
                 *(
-                    "runner_" + name
+                    PREFIX + "_" + name
                     for name in (
                         "start",
                         "restart",
@@ -115,7 +125,7 @@ class StdioTests(unittest.TestCase):
         )
         self.assertEqual(
             self.rpc("tools/call", name="runner_guide", arguments={})["content"][0]["text"],
-            self.rpc("resources/read", uri="runner://guide")["contents"][0]["text"],
+            self.rpc("resources/read", uri=PREFIX + "://guide")["contents"][0]["text"],
         )
         self.assertFalse(
             self.call("runner_start", cmd="echo one && echo two", allow_error=True).get("runId")
@@ -144,7 +154,7 @@ class StdioTests(unittest.TestCase):
                 refused = self.call("runner_start", cmd=cmd, allow_error=True)
                 self.assertEqual(refused["yourCommand"], cmd)
                 self.assertNotIn(key, refused)
-                self.assertIn("runner_helpers", refused["optionB_scriptWorkflow"]["helpersTool"])
+                self.assertIn(PREFIX + "_helpers", refused["optionB_scriptWorkflow"]["helpersTool"])
         self.assertEqual(self.call("runner_list"), [])
         worker = self.root / "my worker"
         worker.mkdir()
@@ -202,7 +212,8 @@ class StdioTests(unittest.TestCase):
         )
         (self.root / "go").write_text("#!/bin/sh\nexit 17\n")
         (self.root / "go").chmod(0o755)
-        (self.root / "runnerlog").symlink_to(ROOT / "lib/runnerlog")
+        for cli in {"runnerlog", PREFIX + "log"}:
+            (self.root / cli).symlink_to(ROOT / "lib/runnerlog")
         (self.root / "runner-mcp").symlink_to(ROOT, target_is_directory=True)
         for body in (example, helpers["cli"]["snippet"], helpers["bash"]["snippet"]):
             (self.root / "example.sh").write_text('export PATH="$PWD:$PATH" XDG_DATA_HOME="$PWD"\n' + body)
@@ -224,7 +235,7 @@ class StdioTests(unittest.TestCase):
         self.connect()
         rid = started["runId"]
         restarted = self.call("runner_restart", runId=rid)
-        self.assertEqual(Path(restarted["runRoot"]), other.parent / ".runner" / rid)
+        self.assertEqual(Path(restarted["runRoot"]), other.parent / RUN_DIR / rid)
         self.assertIn("original", str(self.call("runner_status", runId=rid, wait=True)["stdout"]))
 
     def test_two_projects_share_one_run_and_read_independently(self):
@@ -241,10 +252,10 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
 """)
         first = self.call("runner_start", cmd=f'"{sys.executable}" build.py', cwd="other/app")
         rid = first["runId"]
-        link = origin / ".runner" / rid
-        run = other / ".runner" / rid
+        link = origin / RUN_DIR / rid
+        run = other / RUN_DIR / rid
         self.assertEqual([p.name for p in link.iterdir()], ["reference.json"])
-        self.assertFalse((nested / ".runner").exists())
+        self.assertFalse((nested / RUN_DIR).exists())
         self.assertEqual(json.loads((run / "meta.json").read_text())["originRunnerDir"], str(link.parent))
 
         def check_remote(data):
@@ -320,7 +331,7 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
 
         def create():
             rid = self.call("runner_start", cmd=f'"{sys.executable}" test.py', cwd=str(other))["runId"]
-            return self.root / ".runner" / rid, other / ".runner" / rid
+            return self.root / RUN_DIR / rid, other / RUN_DIR / rid
 
         link, run = create()
         self.assertTrue(self.call("runner_purge", result="failed")["kept"]["filtered"])
@@ -475,7 +486,7 @@ raise SystemExit(7)
 
     def test_cancel_during_dispatch_preserves_launch(self):
         # Hold the real index writer between metadata creation and spawn.
-        folder = self.root / "state" / "runner-mcp"
+        folder = self.root / "state" / (PREFIX + "-mcp")
         folder.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(folder / "runs.sqlite3")
         try:
@@ -489,7 +500,7 @@ raise SystemExit(7)
                 )
             )
             for _ in range(200):
-                paths = list((self.root / ".runner").glob("*/meta.json"))
+                paths = list((self.root / RUN_DIR).glob("*/meta.json"))
                 if paths:
                     break
                 time.sleep(0.02)
@@ -520,7 +531,7 @@ print(proc.pid)
         rid = data["runId"]
         self.jobs.add(rid)
         self.call("runner_wait_for", runId=rid, pattern="[0-9]+")
-        child = int((self.root / ".runner" / rid / "stdout.log").read_text().strip())
+        child = int((self.root / RUN_DIR / rid / "stdout.log").read_text().strip())
         for _ in range(100):
             if not runner_win.process_alive(data["pid"]):
                 break
@@ -537,7 +548,7 @@ print(proc.pid)
         rid = data["runId"]
         self.jobs.add(rid)
         self.call("runner_wait_for", runId=rid, pattern="[0-9]+")
-        log = self.root / ".runner" / rid / "stdout.log"
+        log = self.root / RUN_DIR / rid / "stdout.log"
         child = int(log.read_text().strip())
         time.sleep(0.15)
         os.kill(child, 0)
@@ -603,7 +614,7 @@ else:
         self.assertEqual(third["agent"]["backendSessionId"], sid)
         self.assertEqual(third["agent"]["turn"], 3)
         self.assertEqual(third["finalReply"]["text"], "finish")
-        prompts = self.root / ".runner" / rid / "prompts"
+        prompts = self.root / RUN_DIR / rid / "prompts"
         self.assertEqual((prompts / "1.md").read_text(), "initial")
         self.assertEqual((prompts / "2.md").read_text(), "redirect")
 
@@ -753,7 +764,7 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.assertTrue(summary["failures"][0]["detail"])
                 self.assertNotIn("warnings", data)
                 section = summary["nextCalls"][0]
-                self.assertEqual(section["tool"], "runner_section")
+                self.assertEqual(section["tool"], PREFIX + "_section")
                 detail = self.call(section["tool"], **section["args"])
                 failure = summary["failures"][0]
                 ref = failure["logRef"]
@@ -771,7 +782,7 @@ FAILED test_x.py::test_b - assert 2 == 1
         result = self.call("runner_start", cmd=cmd)
         rid = result["runId"]
         for stream in ("stdout", "stderr"):
-            path = self.root / ".runner" / rid / (stream + ".log")
+            path = self.root / RUN_DIR / rid / (stream + ".log")
             self.assertEqual(path.read_bytes(), data, stream)
         self.assertEqual(result["stdoutTotalLines"], 50002)
         hits = self.call("runner_grep", runId=rid, pattern="last")["matches"]
@@ -845,7 +856,7 @@ print('::run:: {"v":"section_end","name":"work","status":"ok"}')
 """)
         result = self.call("runner_start", cmd=cmd)
         rid = result["runId"]
-        for reader in ("runner-cli", "review"):
+        for reader in (PREFIX + "-cli", "review"):
             status = self.call("runner_status", runId=rid, agent=reader, verbose=True)
             self.assertEqual(status["delta"]["newEventCount"], 3)
             self.assertEqual(self.call("runner_status", runId=rid, agent=reader)["delta"]["newEventCount"], 0)
@@ -1089,7 +1100,7 @@ else:
                 first = self.call(AGENT, agent=name, ask="fixture first", cwd="workspace", blocking=False)
                 rid = first["runId"]
                 self.assertEqual(first["name"], f"{name}-agent")
-                self.assertEqual(Path(first["runRoot"]), workspace / ".runner" / rid)
+                self.assertEqual(Path(first["runRoot"]), workspace / RUN_DIR / rid)
                 self.assertTrue(first["remoteSession"])
                 self.assertIn(rid, [run["runId"] for run in self.call("runner_list")])
                 local = next(
@@ -1109,7 +1120,7 @@ else:
                 self.assertEqual(again["agent"]["turn"], 2)
                 self.assertEqual(again["agent"]["backendSessionId"], sid)
                 self.assertEqual(
-                    (workspace / ".runner" / rid / "prompts/1.md").read_text(), "fixture first"
+                    (workspace / RUN_DIR / rid / "prompts/1.md").read_text(), "fixture first"
                 )
 
     @unittest.skipUnless(os.getenv("RUNNER_LIVE_COPILOT"), "opt in to two authenticated Copilot prompts")
