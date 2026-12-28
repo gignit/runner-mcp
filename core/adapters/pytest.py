@@ -78,6 +78,7 @@ class PytestAdapter(OutputAdapter):
         # State: which detail section we're inside
         self._in_summary_block = False
         self._emitted = False
+        self._last_line = 0
 
     def sniff(self, early_lines: list[str]) -> bool:
         for l in early_lines:
@@ -108,6 +109,7 @@ class PytestAdapter(OutputAdapter):
         self._tests[nodeid] = status
 
     def feed(self, line: str, line_no: int, fallback_at: int) -> list[ParsedEvent]:
+        self._last_line = line_no
         s = _strip_ansi(line).rstrip()
 
         # Verbose per-test result line.
@@ -162,7 +164,7 @@ class PytestAdapter(OutputAdapter):
     def finalize(self, fallback_at: int) -> list[ParsedEvent]:
         if self._emitted or not self._order and not self._counts:
             return []
-        return self._emit(0, fallback_at, incomplete=True)
+        return self._emit(self._last_line, fallback_at, incomplete=True)
 
     def _file_of(self, nodeid: str) -> str:
         # "tests/x/test_foo.py::test_bar[case]" -> "tests/x/test_foo.py"

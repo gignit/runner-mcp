@@ -16,6 +16,7 @@ def _build_test_summary(
     run_id: str,
     sections: list[Section],
     parser_used: str,
+    terminal: bool,
     failed_names: list[str],
     suite_counts: tuple[int, int, int] | None = None,
 ) -> dict[str, Any]:
@@ -49,7 +50,8 @@ def _build_test_summary(
         # build_sections tags failing test events with testStatus=="fail"
         # and failure-detail lines with eventKind=="failure-detail", both
         # carrying the owning test name.
-        if sec.status == "failed":
+        # An interrupted package can already have emitted test failures.
+        if sec.status in ("failed", "unknown"):
             # Group failure-detail lines by test name for inlining.
             detail_by_test: dict[str, list[str]] = {}
             failing_tests: list[str] = []
@@ -78,7 +80,7 @@ def _build_test_summary(
                         if len(detail) > TEST_FAILURE_DETAIL_CAP:
                             entry["detailTruncated"] = len(detail) - TEST_FAILURE_DETAIL_CAP
                     failures.append(entry)
-            else:
+            elif sec.status == "failed":
                 # Package failed without per-test attribution (build failure,
                 # or no -v). Surface a package-level failure with its reason.
                 entry = {
@@ -163,7 +165,7 @@ def _build_test_summary(
         # failed yet: the outcome is not final. Response-level state/result/
         # terminal say whether the process is done; this says the test
         # outcome is still open.
-        summary["status"] = "running"
+        summary["status"] = "incomplete" if terminal else "running"
     elif suite_counts == (0, 0, 0):
         summary["status"] = "no_tests"
     elif per_test_known and total_pass > 0:

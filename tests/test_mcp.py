@@ -674,6 +674,27 @@ else:
         self.assertEqual(match["match"]["lineNo"], hit["lineNo"])
 
     @unittest.skipIf(os.name == "nt", "POSIX cat fixture")
+    def test_partial_suites_never_pass_and_retain_failures(self):
+        for output, failed in (
+            ("ok   one  0.11s\n=== RUN   TestNotDone", False),
+            ("test_a.py::test_one PASSED [ 50%]", False),
+            ("test_a.py::test_one FAILED [ 50%]\ntrace here", True),
+            ("=== RUN   TestA\n    m_test.go:7: assertion failed\n--- FAIL: TestA (0.01s)", True),
+        ):
+            with self.subTest(output=output):
+                data = self.call("runner_start", cmd=self.script(f"print({output!r})"))
+                self.assertTrue(data["terminal"])
+                self.assertEqual(data["result"], "failed")
+                summary = data["testSummary"]
+                self.assertEqual(summary["packages"]["incomplete"], 1)
+                self.assertEqual(summary["status"], "failed" if failed else "incomplete")
+                if failed:
+                    follow = summary["nextCalls"][0]
+                    section = self.call(follow["tool"], **follow["args"])
+                    self.assertIn(output.splitlines()[-1], section["logTail"][-1])
+                    self.assertEqual(summary["failures"][0]["logRef"]["toLine"], len(output.splitlines()))
+        self.assertTrue(all(row["result"] == "failed" for row in self.call("runner_list")))
+
     def test_failure_first_go_and_pytest_summaries(self):
         cases = {
             "pytest": """============================= test session starts ==============================

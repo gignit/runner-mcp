@@ -165,6 +165,7 @@ def _build_status_response(
         response["parserUsed"] = parser_used
         response["testSummary"] = _build_test_summary(
             run_id=meta["runId"],
+            terminal=terminal,
             suite_counts=source.suite_counts,
             sections=sections,
             parser_used=parser_used,

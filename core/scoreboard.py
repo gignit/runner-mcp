@@ -29,7 +29,7 @@ from .storage import (
     update_run,
 )
 
-_LIST_CACHE_VERSION = 4
+_LIST_CACHE_VERSION = 5
 
 
 def _list_cache_key(d: Path, generation: str) -> dict[str, Any]:

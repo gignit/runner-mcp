@@ -220,9 +220,8 @@ class GoTestAdapter(OutputAdapter):
         return events
 
     def finalize(self, fallback_at: int) -> list[ParsedEvent]:
-        # If buffered tests exist with no package summary (e.g. go test crashed
-        # mid-package), emit a synthetic package "unknown".
-        if not self._tests:
+        # A package can hang or crash after RUN but before its first result.
+        if not self._tests and self._current_test is None:
             return []
         return self._emit_package(
             "(incomplete)", "unknown", 0.0, self._last_line, fallback_at, reason="no package summary"
