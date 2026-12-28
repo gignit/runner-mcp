@@ -637,6 +637,22 @@ FAILED test_x.py::test_b - assert 2 == 1
                 self.assertIn(failure["detail"][0], "\n".join(lines))
                 self.assertIn(failure["detail"][0], "\n".join(detail["logTail"]))
 
+    @unittest.skipIf(os.name == "nt", "POSIX PTY capture")
+    def test_pty_preserves_child_newlines_and_line_numbers(self):
+        data = b"row\n" * 50001 + b"last\r\n"
+        cmd = self.script(
+            "import sys\nfor f in (sys.stdout, sys.stderr):\n"
+            "    assert f.isatty()\n    f.buffer.write(b'row\\n' * 50001 + b'last\\r\\n')"
+        )
+        result = self.call("runner_start", cmd=cmd)
+        rid = result["runId"]
+        for stream in ("stdout", "stderr"):
+            path = self.root / ".runner" / rid / (stream + ".log")
+            self.assertEqual(path.read_bytes(), data, stream)
+        self.assertEqual(result["stdoutTotalLines"], 50002)
+        hits = self.call("runner_grep", runId=rid, pattern="last")["matches"]
+        self.assertEqual([hit["lineNo"] for hit in hits], [50002, 50002])
+
     def test_terminal_output_includes_the_actual_last_line(self):
         cmd = self.script(
             "import sys\nfor stream in (sys.stdout, sys.stderr): print('line\\n'*50001+'end', file=stream)"

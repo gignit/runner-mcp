@@ -145,6 +145,15 @@ def _supervise_posix(rdir: Path) -> int:
 
     out_master, out_slave = pty.openpty()
     err_master, err_slave = pty.openpty()
+    # Keep tty-aware buffering, but capture the child's LF and CRLF exactly.
+    # ONLCR can even inject a second CR at write boundaries on Darwin.
+    import termios
+
+    for slave in (out_slave, err_slave):
+        attrs = termios.tcgetattr(slave)
+        attrs[1] &= ~termios.ONLCR
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+
     # Best-effort: widen the pty so programs that query COLUMNS don't hard-
     # wrap output at 80 cols in the captured log.
     try:
