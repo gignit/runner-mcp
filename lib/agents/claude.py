@@ -14,9 +14,7 @@ from core.config import agent_executable
 from .common import (
     _current_turn_byte_bounds,
     _output_line_count,
-    _python_sh,
-    _sh_path,
-    _sh_quote,
+    renderer,
     _summarize_tool_input,
     _tool_one_liner,
     event_object,
@@ -46,7 +44,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     """
     if not looks_like_session_id(session_id):
         return None
-    projects = Path.home() / ".claude" / "projects"
+    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects"
     try:
         matches = sorted(projects.glob(f"*/{session_id}.jsonl"))
     except OSError:
@@ -89,8 +87,10 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
 MODELS_NOTE = "Advisory Claude Code catalog. Full model IDs are also accepted."
 
 
-def command() -> list[str]:
+def command(*, remote: bool = False) -> list[str]:
     """Prefer the operator's override, then PATH and the native install."""
+    if remote:
+        return ["claude"]
     for candidate in (agent_executable("claude"), "claude", str(Path.home() / ".local/bin/claude")):
         path = shutil.which(candidate) if candidate else None
         if not path:
@@ -171,23 +171,16 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     return (True, hints)
 
 
-def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    exe = " ".join(_sh_path(arg) for arg in command())
-    return render_command(prompt_path, turn_command(session_id, model, _sh_quote, exe))
-
-
-def turn_command(session_id, model, quote, exe="claude"):
-    parts = [exe, "-p --verbose --output-format stream-json --dangerously-skip-permissions"]
+def turn_args(session_id: str | None, model: str | None) -> list[str]:
+    args = ["-p", "--verbose", "--output-format", "stream-json", "--dangerously-skip-permissions"]
     if session_id:
-        parts.append("--resume " + quote(session_id))
+        args += ["--resume", session_id]
     if model:
-        parts.append("--model " + quote(model))
-    return " ".join(parts)
+        args += ["--model", model]
+    return args
 
 
-def render_command(prompt_path, cmd):
-    renderer = Path(__file__).with_name("claude_render.py")
-    return f"{_python_sh()} {_sh_path(renderer)} {cmd} < {_sh_path(prompt_path)}"
+render_command = renderer(Path(__file__).with_name("claude_render.py"), wraps_process=True)
 
 
 def extract(rdir: Path) -> dict[str, Any]:

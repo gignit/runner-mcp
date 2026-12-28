@@ -12,7 +12,7 @@ from unittest import mock
 from core import (
     conversations,
 )
-from lib.agents import codex
+from lib.agents import codex, launch
 
 SESSION_ID = "019fa2b2-15f4-7a40-8d16-e3977765d17e"
 
@@ -26,20 +26,18 @@ def write_jsonl(path: Path, events: list[dict]) -> None:
 
 class CodexCommandTests(unittest.TestCase):
     def test_fresh_command_uses_json_stdin_and_unattended_mode(self) -> None:
-        command = codex.build_cmd(Path("/tmp/prompt with space.md"), None)
+        cmd = launch.turn_command(codex, None, None, remote=False)
+        command = launch.pipeline(codex, Path("/tmp/prompt with space.md"), cmd)
         self.assertIn("'codex' exec --json --color never", command)
         self.assertIn("--dangerously-bypass-approvals-and-sandbox", command)
         self.assertIn("'/tmp/prompt with space.md'", command)
         self.assertNotIn(" resume ", command)
 
     def test_resume_command_places_global_flags_before_resume(self) -> None:
-        command = codex.build_cmd(
-            Path("/tmp/prompt.md"),
-            SESSION_ID,
-            "gpt-5.6-sol",
+        self.assertEqual(
+            codex.turn_args(SESSION_ID, "gpt-5.6-sol")[-5:],
+            ["--model", "gpt-5.6-sol", "resume", SESSION_ID, "-"],
         )
-        self.assertIn("--model 'gpt-5.6-sol' resume", command)
-        self.assertIn(f"resume '{SESSION_ID}' -", command)
 
     def test_renderer_splits_agent_text_from_jsonl(self) -> None:
         events = [

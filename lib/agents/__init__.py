@@ -1,72 +1,4 @@
-"""
-runner agent runtimes.
-
-Each module in this package represents a backend the
-`research_and_code_assistant_agent` MCP tool can dispatch to. A runtime
-module implements AgentBackend. The three execution methods are
-
-    build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str
-        The shell command to spawn for one conversational turn. Designed
-        so the command's stdout becomes runner's stdout.log (rendered
-        transcript) and the command's stderr becomes runner's stderr.log
-        (raw event stream for drill-down).
-
-    extract(rdir: Path) -> dict
-        Scan a run dir's logs and return a summary dict including the
-        backend-specific session id under key 'sessionId'. Called lazily
-        by runner on every read; first successful extraction is persisted
-        to meta.json so it survives across calls.
-
-    compact_view(rdir: Path, *, terminal: bool) -> dict
-        Synthesize the agent-facing response from the backend's event
-        stream. terminal=True asks for any conclusive result even while
-        the process is alive. Never infer failure from an empty log.
-        Returns:
-          {
-            finalReply: dict|None,     # focused final answer, when terminal
-                # { text, totalToolCalls, totalTokens, recentToolCalls,
-                #   backendErrors }
-            interrupted: dict|None,    # explicit failure with reason, code, kind
-            progress:   dict|None,     # in-flight progress, when running
-                # { currentActivity, tokensSoFar, lastReason, toolCallCount,
-                #   recentToolCalls, backendErrors }
-            # Common summary fields lifted regardless of state:
-            tokensSoFar: int|None, lastReason: str|None,
-            toolCallCount: int,
-          }
-        Each backend implements this in its own shape since event formats
-        differ. The key design rule: `finalReply.text` carries the sub-
-        agent's actual answer ONLY (its conclusions, not the tool work).
-        Tool-heavy turns collapse to a count + recent tail in
-        `recentToolCalls`, so the response stays small even for marathon
-        turns. The full rendered transcript stays on disk at stdout.log
-        for runner_grep / runner_section drill-down.
-
-Optionally a runtime module may also expose:
-
-    command() -> list[str]
-        CLI prefix shared by dispatch and diagnostics. Defaults to the plugin name.
-
-    available_models() -> list[dict]
-        [{"model": id, "description"?: str}, ...] -- what the `models`
-        CLI command lists for this backend. Omit when the backend has
-        no way to enumerate models.
-
-    MODELS_NOTE: str
-        One-liner shown next to the list saying how binding it is
-        (authoritative catalog vs advisory pass-through).
-
-    validate_model(model) -> tuple[bool, list[str]]
-        Pre-spawn check of a --model override; absent = accept anything.
-
-Session adoption also requires both looks_like_session_id(value) and
-find_session(session_id, cwd). Use common.session_matcher(pattern) for a
-full regex match or reuse common.uuid_session_id. The finder must verify
-the transcript and return {projectDir, sameProject} or None.
-
-Add a module here and its name and description to registry.json. The MCP
-schema and Python dispatcher both read that manifest.
-"""
+"""Registry and required backend contract. See docs/AGENT-BACKENDS.md."""
 
 from __future__ import annotations
 
@@ -83,7 +15,13 @@ errors: dict[str, str] = {}
 
 @runtime_checkable
 class AgentBackend(Protocol):
-    def build_cmd(self, prompt_path: Path, session_id: str | None, model: str | None = None) -> str: ...
+    MODELS_NOTE: str
+
+    def command(self, *, remote: bool = False) -> list[str]: ...
+    def turn_args(self, session_id: str | None, model: str | None) -> list[str]: ...
+    def render_command(self, prompt_path: Path, cmd: str) -> str: ...
+    def available_models(self) -> list[dict]: ...
+    def validate_model(self, model: str) -> tuple[bool, list[str]]: ...
     def extract(self, rdir: Path) -> dict: ...
     def compact_view(self, rdir: Path, *, terminal: bool) -> dict: ...
     def looks_like_session_id(self, value: str) -> bool: ...
@@ -119,8 +57,12 @@ def get(name: str) -> AgentBackend | None:
         return None
     try:
         plugin = importlib.import_module(f".{name}", __name__)
-        if not isinstance(plugin, AgentBackend):
-            raise TypeError("incomplete AgentBackend protocol")
+        missing = [name for name, member in vars(AgentBackend).items()
+                   if not name.startswith("_") and callable(member) and not callable(getattr(plugin, name, None))]
+        if missing:
+            raise TypeError("Missing agent methods: " + ", ".join(missing))
+        if not isinstance(plugin, AgentBackend) or not isinstance(plugin.MODELS_NOTE, str):
+            raise TypeError("Expected a complete AgentBackend with a MODELS_NOTE string")
         return plugin
     except Exception as error:
         errors[name] = f"{type(error).__name__}: {error}"

@@ -33,7 +33,7 @@ def _maybe_capture_agent_session(rdir: Path, meta: dict[str, Any]) -> dict[str, 
     agents = _agents_module()
     if agents is None:
         return meta
-    runtime = agents.get(runtime_name) if hasattr(agents, "get") else None
+    runtime = agents.get(runtime_name)
     if runtime is None:
         return meta
     sid = meta.get("agentSessionId") or extract_session_id(runtime, rdir)

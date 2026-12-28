@@ -10,7 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import remote
+from lib.agents import launch
+
 from .config import default_agent, remote_host
 from .identity import AGENT, PREFIX
 from .lifecycle import stop_process
@@ -87,14 +88,13 @@ def _session_project_dir(runtime: Any, session_id: str | None, cwd: str | None) 
     """The directory a backend session belongs to, or None when unknown.
 
     Used by continuation turns so they spawn where the session lives.
-    None (no session id yet, no find_session hook, session not found, or
+    None (no session id yet, session not found, or
     lookup failure) uses an explicit cwd, then the conversation's recorded cwd.
     """
-    finder = getattr(runtime, "find_session", None)
-    if not session_id or finder is None:
+    if not session_id:
         return None
     try:
-        info = finder(session_id, cwd) or {}
+        info = runtime.find_session(session_id, cwd) or {}
     except Exception:
         return None
     project_dir = info.get("projectDir")
@@ -123,16 +123,11 @@ def _resolve_session_adoption(
         rt = agents.get(name)
         if rt is None:
             continue
-        looks = getattr(rt, "looks_like_session_id", None)
-        if looks is None or not looks(session_id):
+        if not rt.looks_like_session_id(session_id):
             detail.append(f"{name}: id shape not recognized")
             continue
-        finder = getattr(rt, "find_session", None)
-        if finder is None:
-            detail.append(f"{name}: session adoption unsupported")
-            continue
         try:
-            info = finder(session_id, cwd) or None
+            info = rt.find_session(session_id, cwd) or None
         except Exception:
             info = None
         if info is None:
@@ -310,7 +305,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             runtime_name = meta["agentRuntime"]
             runtime = agents.get(runtime_name)
             if runtime is None:
-                available = agents.names() if hasattr(agents, "names") else []
+                available = agents.names()
                 print(
                     json.dumps(
                         {
@@ -358,7 +353,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
                 return 1
             adopting_session_id = raw_run_id
             # Fall through to the fresh-conversation path with the session
-            # id pre-populated so build_cmd uses -s on the first spawn.
+            # id pre-populated so the backend resumes on the first spawn.
 
     previous = meta.get("remote", {})
     if meta and alias is not None and alias != previous.get("alias"):
@@ -367,7 +362,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
         alias = previous.get("alias")
 
     # An invalid local launcher must not replace a still-working turn.
-    if alias is None and hasattr(runtime, "command"):
+    if alias is None:
         executable = runtime.command()[0]
         if not shutil.which(executable):
             raise ValueError(f"Cannot find {runtime_name} executable: {executable}")
@@ -396,7 +391,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     # is validated against the backend's real catalog; on a continuation
     # with no new --model, we reuse the model persisted from the turn that
     # first set it (meta.agentModel), which was already validated when it
-    # was introduced. No model anywhere => opencode's configured default.
+    # was introduced. No model anywhere => the backend's configured default.
     #
     # Model switching is operator-driven, not agent-driven: the dispatch
     # tool only forwards a model the caller explicitly passed. When an
@@ -405,7 +400,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     requested_model = getattr(args, "model", None)
     if requested_model is not None:
         requested_model = requested_model.strip() or None
-    if alias is None and requested_model is not None and hasattr(runtime, "validate_model"):
+    if alias is None and requested_model is not None:
         is_valid, valid_models = runtime.validate_model(requested_model)
         if not is_valid:
             model_list = "\n".join(valid_models) if valid_models else "(none found)"
@@ -431,7 +426,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
     host = None
     if alias is not None:
         remote_cwd = previous.get("cwd") if previous else args.cwd
-        backend_cmd = remote.agent_command(runtime, backend_session_id, model_for_turn)
+        backend_cmd = launch.turn_command(runtime, backend_session_id, model_for_turn, remote=True)
         host = remote_host(alias, remote_cwd, backend_cmd)
         cwd = Path(meta.get("cwd") or ".").resolve()
     else:
@@ -474,7 +469,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
             (rdir / FILE_TRACKER).unlink(missing_ok=True)
 
         # Write the new turn's prompt. Backends consume it via file or stdin
-        # redirection in the spawned shell pipeline (see runtime.build_cmd).
+        # redirection in the spawned pipeline.
         # prompt.md is always the caller's exact ask (what the TUI and the
         # prompts/<turn>.md archive show); the backend may receive a framed
         # copy instead.
@@ -494,11 +489,12 @@ def cmd_agent(args: argparse.Namespace) -> int:
         generation = uuid.uuid4().hex
         if host:
             # A provider ID may have arrived during an immediate redirect.
-            backend_cmd = remote.agent_command(runtime, backend_session_id, model_for_turn)
+            backend_cmd = launch.turn_command(runtime, backend_session_id, model_for_turn, remote=True)
             host = remote_host(alias, remote_cwd, backend_cmd)
             cmd_to_run = backend_cmd
         else:
-            cmd_to_run = runtime.build_cmd(backend_prompt_path, backend_session_id, model_for_turn)
+            native = launch.turn_command(runtime, backend_session_id, model_for_turn, remote=False)
+            cmd_to_run = launch.pipeline(runtime, backend_prompt_path, native)
         started_at = int(time.time())
 
         # Capture turn-start cursors BEFORE spawn. Since logs are append-only
@@ -612,16 +608,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
 
 
 def cmd_models(args: argparse.Namespace) -> int:
-    """List the models each agent backend accepts for --model.
-
-    One command covering every registered runtime (or a single one via
-    --agent). Each backend's optional available_models() supplies
-    [{"model": id, "description"?: str}, ...]; its optional MODELS_NOTE
-    explains how binding the list is (opencode/codex catalogs are
-    authoritative, claude's is advisory pass-through). A backend whose
-    lister is missing or returns nothing gets models: [] plus a hint --
-    usually the backend CLI isn't installed.
-    """
+    """List registered backends' model catalogs and validation policies."""
     agents = _agents_module()
     if agents is None:
         print(
@@ -651,23 +638,17 @@ def cmd_models(args: argparse.Namespace) -> int:
     for name in names:
         runtime = agents.get(name)
         entry: dict[str, Any] = {"models": [], "count": 0}
-        note = getattr(runtime, "MODELS_NOTE", None)
-        if note:
-            entry["note"] = note
-        if hasattr(runtime, "available_models"):
-            try:
-                models = runtime.available_models() or []
-            except Exception as e:
-                models = []
-                entry["error"] = f"model listing failed: {e}"
-            entry["models"] = models
-            entry["count"] = len(models)
-            if not models and "error" not in entry:
-                entry["hint"] = (
-                    f"no models found -- is the {name} CLI installed and authenticated on this machine?"
-                )
+        if runtime is None:
+            entry["error"] = agents.errors.get(name, "agent unavailable")
         else:
-            entry["hint"] = "this backend does not support model listing"
+            entry["note"] = runtime.MODELS_NOTE
+            try:
+                models = runtime.available_models()
+                entry.update(models=models, count=len(models))
+                if not models:
+                    entry["hint"] = f"no models found -- is the {name} CLI installed and authenticated?"
+            except Exception as e:
+                entry["error"] = f"model listing failed: {e}"
         response["agents"][name] = entry
     print(json.dumps(response, indent=2 if getattr(args, "pretty", False) else None))
     return 0

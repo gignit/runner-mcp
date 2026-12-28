@@ -24,9 +24,7 @@ from .common import (
     _current_turn_byte_bounds,
     _exe,
     _output_line_count,
-    _python_sh,
-    _sh_path,
-    _sh_quote,
+    renderer,
     _tool_one_liner,
     event_object,
     turn_view,
@@ -172,46 +170,21 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     return (model in valid, valid)
 
 
-def command() -> list[str]:
-    return [agent_executable("codex") or "codex"]
+def command(*, remote: bool = False) -> list[str]:
+    return ["codex"] if remote else [agent_executable("codex") or "codex"]
 
 
-def build_cmd(
-    prompt_path: Path,
-    session_id: str | None,
-    model: str | None = None,
-) -> str:
-    """Build an unattended Codex invocation for one turn.
-
-    Global flags intentionally precede `resume`; older Codex versions
-    required that ordering for JSON and permission options to propagate.
-    The combined bypass flag is supported by both fresh and resumed exec
-    turns and matches the Claude backend's unattended permission mode.
-    """
-    cmd = turn_command(session_id, model, _sh_quote, _sh_path(command()[0]))
-    return render_command(prompt_path, cmd)
-
-
-def turn_command(session_id, model, quote, exe="codex"):
-    parts = [
-        exe,
-        "exec",
-        "--json",
-        "--color",
-        "never",
-        "--dangerously-bypass-approvals-and-sandbox",
-    ]
+def turn_args(session_id: str | None, model: str | None) -> list[str]:
+    # Older CLIs require global flags before resume. Both modes take stdin via "-".
+    args = ["exec", "--json", "--color", "never", "--dangerously-bypass-approvals-and-sandbox"]
     if model:
-        parts.extend(["--model", quote(model)])
+        args += ["--model", model]
     if session_id:
-        parts.extend(["resume", quote(session_id), "-"])
-    else:
-        parts.append("-")
-    return " ".join(parts)
+        args += ["resume", session_id]
+    return [*args, "-"]
 
 
-def render_command(prompt_path, cmd):
-    return cmd + f" < {_sh_path(prompt_path)}" + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
+render_command = renderer(_RENDER_SCRIPT)
 
 
 def _usage_total(usage: Any) -> int | None:

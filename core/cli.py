@@ -272,10 +272,9 @@ def diagnostics(args):
         default = None
     for name in agents.names():
         backend = agents.get(name)
-        command = getattr(backend, "command", None)
         error = agents.errors.get(name)
         try:
-            executable = shutil.which(command()[0] if command else name)
+            executable = shutil.which(backend.command()[0]) if backend else None
         except (OSError, ValueError, RuntimeError) as exc:
             executable, error = None, str(exc)
             args.config_errors.append(error)

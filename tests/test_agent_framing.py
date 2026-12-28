@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +22,13 @@ class FakeRuntime:
     def __init__(self) -> None:
         self.prompt_paths: list[Path] = []
 
-    def build_cmd(self, prompt_path: Path, session_id, model=None) -> str:
+    def command(self, *, remote=False):
+        return [sys.executable]
+
+    def turn_args(self, session_id, model):
+        return []
+
+    def render_command(self, prompt_path: Path, cmd: str) -> str:
         self.prompt_paths.append(prompt_path)
         return "true"
 

@@ -22,7 +22,10 @@ class RegistryTests(unittest.TestCase):
             with self.subTest(agent=name):
                 plugin = agents.get(name)
                 for method in (
-                    "build_cmd",
+                    "command",
+                    "turn_args",
+                    "render_command",
+                    "validate_model",
                     "extract",
                     "compact_view",
                     "find_session",
@@ -32,9 +35,19 @@ class RegistryTests(unittest.TestCase):
                     self.assertTrue(callable(getattr(plugin, method)))
                 self.assertFalse(plugin.looks_like_session_id("../invalid"))
 
+    def test_incomplete_plugin_fails_at_registration(self):
+        with (
+            patch.dict(agents.AGENT_REGISTRY, incomplete="fixture"),
+            patch.dict(agents.errors),
+            patch.dict("sys.modules", {"lib.agents.incomplete": object()}),
+        ):
+            self.assertIsNone(agents.get("incomplete"))
+            self.assertIn("turn_args", agents.errors["incomplete"])
+
     def test_new_plugin_adopts_custom_id_without_core_changes(self):
         class Plugin:
-            build_cmd = extract = compact_view = lambda *args: None
+            MODELS_NOTE = "fixture"
+            command = turn_args = render_command = available_models = validate_model = extract = compact_view = lambda *args: None
             looks_like_session_id = staticmethod(session_matcher(r"demo-\d+"))
 
             @staticmethod

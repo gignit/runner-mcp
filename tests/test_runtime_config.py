@@ -9,8 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import config, remote
+from core import config
 from lib import agents
+from lib.agents import launch
 
 
 class RuntimeConfigTests(unittest.TestCase):
@@ -44,7 +45,7 @@ class RuntimeConfigTests(unittest.TestCase):
     def test_overrides_are_local_and_scoped_to_one_request(self):
         args = argparse.Namespace(operation="models", mcp=True)
         cli = os.path.abspath(sys.executable)
-        for name in ("codex", "opencode", "claude", "copilot"):
+        for name in agents.names():
             with self.subTest(name=name):
                 runtime = agents.get(name)
                 self.path.write_text(json.dumps({"agents": {"executables": {name: cli}}}))
@@ -55,8 +56,7 @@ class RuntimeConfigTests(unittest.TestCase):
                 with config.request_settings(args):
                     with self.assertRaisesRegex(ValueError, "missing-cli-fixture"):
                         runtime.command()
-                    if name != "copilot":
-                        self.assertTrue(remote.agent_command(runtime, None, None).startswith(name + " "))
+                    self.assertNotIn(cli, launch.turn_command(runtime, None, None, remote=True))
                 with patch.dict(os.environ, {f"RUNNER_MCP_{name.upper()}_BIN": cli}):
                     self.assertEqual(runtime.command()[0], cli)
 

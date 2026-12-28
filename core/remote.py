@@ -6,6 +6,8 @@ import re
 import shlex
 import subprocess
 
+from lib.agents import launch
+
 from .config import remote_host
 from .identity import PREFIX
 from . import powershell
@@ -104,23 +106,10 @@ def stop(meta: dict) -> None:
         raise RuntimeError(f"Could not confirm stop on {alias} (exit {result.returncode}). Check status. {detail}")
 
 
-def agent_command(runtime, session_id, model):
-    # The three supported backends use single-token model and session IDs.
-    # Keep the prompt out of shell code, including on cmd.exe.
-    def identifier(value):
-        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]*", value):
-            raise ValueError("Invalid model or session ID for an SSH agent")
-        return value
-
-    if not hasattr(runtime, "turn_command") or not hasattr(runtime, "render_command"):
-        raise ValueError("SSH agent turns require a backend with stdin and stream rendering support")
-    return runtime.turn_command(session_id, model, identifier)
-
-
 def pipeline(rdir, meta):
     from .settings import _agents_module
 
     runtime = _agents_module().get(meta["agentRuntime"])
     prompt = rdir / meta["agentPrompt"]
     ssh = shlex.join(argv(meta["remote"], meta["generation"], meta["cmd"], agent=True))
-    return "set -o pipefail; export MSYS2_ARG_CONV_EXCL='*'; " + runtime.render_command(prompt, ssh)
+    return "export MSYS2_ARG_CONV_EXCL='*'; " + launch.pipeline(runtime, prompt, ssh)

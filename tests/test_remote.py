@@ -6,9 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import config, remote
+from core import config
 from core.identity import PREFIX
 from lib import agents
+from lib.agents import launch
 
 
 class RemoteTests(unittest.TestCase):
@@ -45,12 +46,13 @@ class RemoteTests(unittest.TestCase):
                 config.remote_host(alias, None, cmd)
 
     def test_plugin_turn_commands(self):
-        for backend, flag in (("opencode", "-s"), ("claude", "--resume"), ("codex", "resume")):
-            runtime = agents.get(backend)
-            cmd = remote.agent_command(runtime, "session-id", "provider/model")
-            self.assertIn(flag + " session-id", cmd)
-            self.assertIn("provider/model", cmd)
-            with self.assertRaises(ValueError):
-                remote.agent_command(runtime, "a&b", None)
-        with self.assertRaises(ValueError):
-            remote.agent_command(agents.get("copilot"), None, None)
+        for name in agents.names():
+            with self.subTest(agent=name):
+                runtime = agents.get(name)
+                cmd = launch.turn_command(runtime, "session-id", "provider/model", remote=True)
+                self.assertIn("session-id", cmd)
+                self.assertIn("provider/model", cmd)
+                self.assertEqual(cmd.split(), runtime.command(remote=True) + runtime.turn_args("session-id", "provider/model"))
+                for sid, model in (("a&b", None), (None, "x;bad"), (None, "--option")):
+                    with self.assertRaises(ValueError):
+                        launch.turn_command(runtime, sid, model, remote=True)

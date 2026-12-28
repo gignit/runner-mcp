@@ -50,7 +50,7 @@
       "runId": "Runner ID or native session ID with ask to adopt in its original project. Specify agent if ambiguous.",
       "model": "Only override at operator request. Otherwise retain the conversation model.",
       "cwd": "Backend project takes precedence. Cross-project runs appear in both projects.",
-      "remoteHost": "SSH alias for remote Codex, Claude or OpenCode. Continue using the Runner ID.",
+      "remoteHost": "SSH alias for the selected agent. Continue using the Runner ID.",
       "listModels": "List models. Only agent may accompany this flag.",
       "blocking": "Default true. False returns a runId immediately."
     }

@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 from core.config import agent_executable
 
 from .common import (
     _current_turn_byte_bounds,
-    _python_sh,
-    _sh_path,
-    _sh_quote,
+    renderer,
     _summarize_tool_input,
     _tool_one_liner,
     turn_view,
@@ -24,6 +23,11 @@ MODELS_NOTE = "Copilot accepts --model IDs directly. Use /model in Copilot for a
 
 def available_models() -> list[dict]:
     return [{"model": "auto", "description": "Let Copilot select a model"}]
+
+
+def validate_model(model: str) -> tuple[bool, list[str]]:
+    # Account-specific choices are advisory. Leave availability to the CLI.
+    return bool(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]*", model)), ["auto", "a Copilot model ID"]
 
 
 def find_session(session_id: str, cwd: str | None = None) -> dict | None:
@@ -52,23 +56,21 @@ def find_session(session_id: str, cwd: str | None = None) -> dict | None:
     }
 
 
-def command() -> list[str]:
-    return [agent_executable("copilot") or "copilot"]
+def command(*, remote: bool = False) -> list[str]:
+    return ["copilot"] if remote else [agent_executable("copilot") or "copilot"]
 
 
-def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    parts = [
-        _sh_path(command()[0]),
-        "--output-format json --stream off --no-ask-user --allow-all-tools",
-    ]
+def turn_args(session_id: str | None, model: str | None) -> list[str]:
+    # Without -p, stdin itself is the prompt, including on --resume.
+    args = ["--output-format", "json", "--stream", "off", "--no-ask-user", "--allow-all-tools"]
     if session_id:
-        parts.append("--resume=" + _sh_quote(session_id))
+        args.append("--resume=" + session_id)
     if model:
-        parts.append("--model=" + _sh_quote(model))
-    # Piped input is extra context in Copilot. Pass the prompt as one argument.
-    parts.append(f'--prompt="$(cat {_sh_path(prompt_path)})"')
-    renderer = Path(__file__).with_name("copilot_render.py")
-    return " ".join(parts) + f" | {_python_sh()} {_sh_path(renderer)}"
+        args.append("--model=" + model)
+    return args
+
+
+render_command = renderer(Path(__file__).with_name("copilot_render.py"))
 
 
 def _events(rdir: Path, offset: int = 0):

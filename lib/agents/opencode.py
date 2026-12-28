@@ -1,33 +1,4 @@
-"""
-opencode -- agent runtime helper.
-
-Three responsibilities, mirroring the rest of the multi-agent surface:
-
-  build_cmd(prompt_path, session_id) -> str
-      Returns the shell command runner should spawn for one turn. The command
-      pipes opencode's `--format json` NDJSON through the renderer, so that
-      runner's stdout.log holds the rendered transcript and stderr.log holds
-      the raw NDJSON event stream.
-
-  extract(rdir) -> dict
-      Scans the run dir's stderr.log (raw NDJSON) and returns a small summary
-      dict including the opencode sessionID. Called lazily by runner on every
-      status/list read for any run with meta.agentRuntime == "opencode"; the
-      first successful extraction is persisted into meta.json.
-
-  compact_view(rdir) -> dict
-      Synthesizes the agent-facing response shape from the NDJSON event
-      stream. Returns a small dict containing the sub-agent's text replies
-      plus one-line summaries of tool calls -- NOT the full rendered
-      transcript (that lives on disk for runner_grep / runner_section
-      drill-down). Also produces a `currentActivity` block describing the
-      most recent tool so the caller can see what an in-flight turn is
-      doing. Each backend (opencode, claude, ...) needs its own version of
-      this since the event shape is backend-specific.
-
-The helper does NOT touch meta.json itself -- runner_core owns that. We
-just return what we found.
-"""
+"""OpenCode JSONL turns, SQLite session ownership and provider models."""
 
 from __future__ import annotations
 
@@ -43,9 +14,7 @@ from .common import (
     _current_turn_byte_bounds,
     _exe,
     _output_line_count,
-    _python_sh,
-    _sh_path,
-    _sh_quote,
+    renderer,
     _summarize_tool_input,
     _tool_one_liner,
     event_object,
@@ -143,8 +112,8 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     return {"projectDir": None, "sameProject": True, "database": None}
 
 
-def command() -> list[str]:
-    return [agent_executable("opencode") or "opencode"]
+def command(*, remote: bool = False) -> list[str]:
+    return ["opencode"] if remote else [agent_executable("opencode") or "opencode"]
 
 
 def list_models(provider: str) -> list[str]:
@@ -222,47 +191,16 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     return (model in valid, valid)
 
 
-def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    """Build the shell command runner should exec for one turn.
-
-    Pipeline:
-        opencode run --format json [-m MODEL] [-s SID] < prompt.md | python3 <renderer>
-
-    `model` is an optional `provider/model` override (e.g.
-    "anthropic/claude-fable-5"). When omitted, opencode uses its own
-    configured default -- the caller is expected to validate the model
-    (see validate_model) BEFORE building the command; build_cmd trusts
-    whatever it's handed.
-
-    - prompt.md is fed via stdin so multi-line prompts with special chars
-      don't need shell escaping.
-    - opencode's own stderr is NOT redirected. In a bash pipeline, only
-      stdout is piped between processes; both opencode and the renderer
-      inherit the parent's stderr. _spawn_into points that at
-      stderr.log, so opencode's error messages (e.g. "Session not
-      found: ses_..." when -s targets a missing session) land in
-      stderr.log alongside the renderer's raw NDJSON mirror. They are
-      shape-distinct (NDJSON starts with '{'; opencode errors are
-      free-form text starting with names like NotFoundError) so an
-      agent reading the response can tell them apart at a glance.
-      We intentionally do NOT classify or surface these errors in the
-      response: the agent will see them in the transcript and respond
-      appropriately.
-    - The renderer's stdout -> runner's stdout.log (rendered text).
-      The renderer's stderr -> runner's stderr.log (raw NDJSON +
-      whatever opencode wrote to stderr).
-    """
-    return render_command(prompt_path, turn_command(session_id, model, _sh_quote, _sh_path(command()[0])))
+def turn_args(session_id: str | None, model: str | None) -> list[str]:
+    args = ["run", "--format", "json"]
+    if model:
+        args += ["-m", model]
+    if session_id:
+        args += ["-s", session_id]
+    return args
 
 
-def turn_command(session_id, model, quote, exe="opencode"):
-    session_flag = f"-s {quote(session_id)} " if session_id else ""
-    model_flag = f"-m {quote(model)} " if model else ""
-    return f"{exe} run --format json {model_flag}{session_flag}".rstrip()
-
-
-def render_command(prompt_path, cmd):
-    return f"{cmd} < {_sh_path(prompt_path)} | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
+render_command = renderer(_RENDER_SCRIPT)
 
 
 def extract(rdir: Path) -> dict[str, Any]:
@@ -270,7 +208,7 @@ def extract(rdir: Path) -> dict[str, Any]:
 
     stderr.log contains both the renderer's mirrored NDJSON events AND
     any free-form error text opencode itself wrote (since we don't
-    redirect opencode's stderr -- see build_cmd notes). The two are
+    redirect opencode's stderr). The two are
     shape-distinct so we just skip anything that isn't valid JSON.
 
     Returns at minimum:

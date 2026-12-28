@@ -685,13 +685,13 @@ print(proc.pid)
 import sys,json,time
 def emit(event):
     print(json.dumps(event),flush=True)
-ask=next(arg for arg in sys.argv if arg.startswith('--prompt='))
+ask=sys.stdin.read()
 emit(dict(type='session.start',data=dict(sessionId=sid)))
 if ask.endswith('initial'):
     time.sleep(12)
 else:
     assert '--resume='+sid in sys.argv
-    emit(dict(type='assistant.message',data=dict(content=ask.split('=',1)[1])))
+    emit(dict(type='assistant.message',data=dict(content=ask)))
     emit(dict(type='result',exitCode=0,sessionId=sid))
     if ask.endswith('redirect'):
         time.sleep(12)
@@ -768,7 +768,7 @@ else:
             f"#!{sys.executable}\n"
             + r"""
 import sys,json,time
-if any(arg.endswith("hold") for arg in sys.argv):
+if sys.stdin.read().endswith("hold"):
     print("waiting for provider",file=sys.stderr,flush=True)
     time.sleep(20)
 else:
@@ -1312,14 +1312,17 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
         """Fake only the external CLI, exercising command, renderer, store and resume."""
         self.close()
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
-        self.env.pop("RUNNER_MCP_COPILOT_BIN", None)
-        self.env.pop("RUNNER_MCP_CODEX_BIN", None)
-        self.env.pop("RUNNER_MCP_CLAUDE_BIN", None)
-        self.env.pop("RUNNER_MCP_OPENCODE_BIN", None)
+        names = json.loads((ROOT / "lib/agents/registry.json").read_text())["agents"]
+        for name in names:
+            self.env.pop(f"RUNNER_MCP_{name.upper()}_BIN", None)
+        self.env["HOME"] = str(self.root)
+        ssh = self.root / "ssh"
+        ssh.write_text('#!/bin/bash\n[[ "$6" == fixture ]] || exit 42\nexec bash -c "$7"\n')
+        ssh.chmod(0o700)
         self.connect()
         workspace = self.root / "workspace"
         (workspace / ".git").mkdir(parents=True)
-        for name in ("opencode", "claude", "codex", "copilot"):
+        for name in names:
             with self.subTest(agent=name):
                 sid = "ses_fixture" if name == "opencode" else str(uuid.uuid4())
                 cli = self.root / ("provider's fixture " + name)
@@ -1328,14 +1331,17 @@ print('::run:: {"v":"section_end","name":"build","status":"ok"}')
                     f"#!{sys.executable}\n"
                     + f"sid = {sid!r}\n"
                     + r"""
-import sys, json
+import sys, json, os
 from pathlib import Path
 name = Path(sys.argv[0]).name.split()[-1]
 args = sys.argv[1:]
-prompt = next((a for a in args if a.startswith("--prompt=")), "") or sys.stdin.read()
+assert all("fixture first" not in a and "fixture again" not in a for a in args)
+prompt = sys.stdin.read()
 assert "fixture" in prompt
 expected = Path(sys.argv[0]).parent
-if "again" not in prompt:
+if "ssh fixture" in prompt:
+    assert prompt.endswith(os.environ["EXPECTED_PROMPT"]), repr(prompt)
+if "again" not in prompt or "ssh fixture" in prompt:
     expected /= "workspace"
 assert Path.cwd() == expected, Path.cwd()
 def emit(event):
@@ -1355,10 +1361,12 @@ elif name == "codex":
     emit(dict(type="thread.started", thread_id=sid))
     emit(dict(type="item.completed", item=dict(type="agent_message", text=reply)))
     emit(dict(type="turn.completed"))
-else:
+elif name == "copilot":
     emit(dict(type="session.start", data=dict(sessionId=sid)))
     emit(dict(type="assistant.message", data=dict(content=reply)))
     emit(dict(type="result", exitCode=0, sessionId=sid))
+else:
+    raise AssertionError("Add native events for " + name)
 """
                 )
                 cli.chmod(0o755)
@@ -1387,6 +1395,29 @@ else:
                 self.assertEqual(
                     (workspace / RUN_DIR / rid / "prompts/1.md").read_text(), "fixture first"
                 )
+
+                # The same module must work without a usable local executable.
+                (self.root / name).symlink_to(cli)
+                self.config.write_text(json.dumps({
+                    "remoteHosts": {"enabled": True, "hosts": {"fixture": {"shell": "bash"}}},
+                    "agents": {"executables": {name: "missing-local-agent"}},
+                }))
+                self.close()
+                ask = "ssh fixture again 🌵\n' $HOME $(exit 1) | & > \""
+                self.env["EXPECTED_PROMPT"] = ask
+                self.connect()
+                ssh_one = self.call(AGENT, agent=name, remoteHost="fixture", cwd=str(workspace), ask=ask)
+                self.assertEqual(ssh_one.get("finalReply", {}).get("text"), "fresh", ssh_one)
+                remote_id = ssh_one["runId"]
+                self.assertTrue((self.root / RUN_DIR / remote_id).is_dir())
+                self.assertFalse((workspace / RUN_DIR / remote_id).exists())
+                self.close()
+                self.connect()
+                ssh_two = self.call(AGENT, runId=remote_id, ask=ask, cwd=str(self.root))
+                self.assertEqual(ssh_two.get("finalReply", {}).get("text"), "continued", ssh_two)
+                self.assertEqual(ssh_two["remote"]["alias"], "fixture")
+                self.assertEqual(ssh_two["remote"]["cwd"], str(workspace))
+                self.assertEqual(ssh_two["agent"]["backendSessionId"], sid)
 
     @unittest.skipUnless(os.getenv("RUNNER_LIVE_COPILOT"), "opt in to two authenticated Copilot prompts")
     def test_copilot(self):

@@ -116,6 +116,16 @@ def _python_sh() -> str:
     return _sh_path(sys.executable) + " -X utf8"
 
 
+def renderer(script: Path, *, wraps_process: bool = False):
+    """Build a local renderer for either an SSH command or a local CLI."""
+    def render_command(prompt_path: Path, cmd: str) -> str:
+        render = f"{_python_sh()} {_sh_path(script)}"
+        source = f"{cmd} < {_sh_path(prompt_path)}"
+        return f"{render} {source}" if wraps_process else f"{source} | {render}"
+
+    return render_command
+
+
 def _exe(name: str) -> str:
     """Resolve a backend CLI for subprocess. On Windows npm installs them as
     .cmd shims, which CreateProcess only finds by full path."""

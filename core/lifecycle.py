@@ -139,8 +139,8 @@ def _agent_turn_state(rdir: Path, meta: dict[str, Any], synth: dict[str, Any]) -
     if not runtime_name:
         return None
     agents = _agents_module()
-    runtime = agents.get(runtime_name) if agents is not None and hasattr(agents, "get") else None
-    if runtime is None or not hasattr(runtime, "compact_view"):
+    runtime = agents.get(runtime_name) if agents is not None else None
+    if runtime is None:
         return None
     process_alive = synth["state"] != "exited"
     try:
