@@ -1,202 +1,39 @@
-# Runner -- Agent Guide
+# Runner agent guide
 
-The tool descriptions are the primary reference. This guide adds the
-purpose and the facts they don't cover. Direct, no padding.
+## Commands and services
 
-## runner_status is the only source of truth (aborts are not)
+- Run the original command with `runner_start`. Blocking calls wait up to `blockingWaitSec` (default 540). If `stillRunning`, repeat `runner_status` with the same `runId` until `terminal`.
+- Check `runner_list` with `state:"running"` before starting a service. Match the directory and endpoint, then reuse or restart the existing ID. For a new service, use `blocking:false`. Match its actual ready line with `runner_wait_for`, then check `runner_status` with `wait:false` for state, result, exit code and endpoints. An early banner can match before a failure. A timeout, cancelled call or disconnect ends the wait and leaves the command running independently.
+- If a call ends before returning an ID, check `runner_list` with `limit:20` before retrying. Include completed jobs. Match `startedAt`, name and directory, then inspect `runner_status` by ID. Widen the search if needed. Names can repeat. Use the full run ID for actions. Restart a service with `runner_restart` to reuse its ID and clear logs. Use a fresh start to keep history. Explicit `runner_kill` stops its process group. `runner_purge` removes only completed history. Bulk purge deletes eligible local runs and local references, keeping remote logs. An explicit ID deletes the completed run and its reference.
+- Use distinct, stable `agent` labels on `runner_status` for independent event cursors. Omitted labels share `default` within each project. Replay events with `since:0`. If `delta.truncatedEvents` appears, pass `delta.cursor` as `since` for later lines.
 
-Runner detaches every process. A wait NEVER kills it. So these are all
-NON-authoritative about a run and must be VERIFIED, never assumed:
+## User settings and SSH
 
-- an `aborted` / `interrupted` notice on a `runner_wait_for` (or a
-  blocking `runner_start`) -- that is the TOOL CALL ending, not the
-  run. The process keeps going, detached, to completion.
-- a `runner_wait_for` `timeout` -- the pattern wasn't seen yet; the run
-  is still alive.
-- a `matched` -- only that the LINE appeared. An early banner
-  (`starting up`) matches a loose pattern while work continues; a match
-  says nothing about the eventual exit code.
+Runner reads `~/.config/runner-mcp/config.json` per request. With `remoteHosts.enabled`, use `remoteHost` for an SSH alias. Runner changes to `cwd` on that host before running a command or Codex, Claude or OpenCode. Resolve output against `remote.cwd` there. Logs stay local. Use the same ID for status, restart, stop and follow-ups. After an SSH failure verify the service before relaunching.
 
-After ANY of these, call `runner_status` (wait=false) for the real
-`state` / `result` / `exitCode`. It may be running, have finished
-successfully, or have failed -- three different realities behind the
-same "aborted". Treating an abort as a failure (or an early match as
-"ready/done") is a real, cycle-costing mistake. When waiting for
-readiness, also tighten the pattern to the TRUE ready line, not the
-first banner.
+## Output and scripts
 
-## What runner is for
+Capture the full command before filtering so failures and exit codes survive. Log previews, events, test names, assertions and embedded grep share `mcp.previewChars` (default 64,000). For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run.
 
-- **Background process management.** Start dev servers (vite, APIs),
-  builds, tests, and long-running scripts; restart, kill, list, and
-  poll them by runId without orphaning processes or re-running work
-  just to see output again.
-- **Token-efficient, standardized output.** Every run's FULL
-  stdout/stderr is captured to disk and served back decision-first:
-  `state`, `result`, `exitCode`, `endpoints`, `testSummary`,
-  `warnings`, plus a delta of only what's new since you last looked.
-  You never trade completeness for context budget.
-- **Multi-agent collaboration.** Delegate to opencode, Claude Code, or
-  Codex peer agents with true multi-turn conversations: session resume
-  across turns, and adoption of sessions started outside runner
-  (opencode `ses_...`; Claude/Codex UUIDs, including cross-project
-  sessions). Choose with `agent`; opencode remains the default.
-- **Remote / SSH commands.** Run `ssh host '...'` builds, installs, and
-  deploys through runner: the full remote stdout/stderr is captured, the
-  run survives your own disconnect, and you poll it by runId like any
-  other. The command gate is quote-aware, so a `&&`/`|` INSIDE the
-  remote command (e.g. `ssh host 'cd repo && make install'`) runs
-  verbatim and is not gated -- only unquoted, local chain operators are.
+Run one command with `cwd`. The sanity filter rejects common pipes, redirects, chains, background jobs, substitutions and inline code before launch. Quoted SSH commands stay intact. Use `blocking:false` for services. Reserve `bypassSanityFilter:true` for deliberate shell composition.
 
-## Replace filter pipes -- don't wrap commands in them
+For reusable work, write small functions with CLI options and meaningful exit codes. Put one-off scripts in `.runner/scripts/` under the execution project's Git root. A rejection includes the absolute `scriptsDir`. From nested directories use an absolute script path. Use `runner_helpers` for sections, metrics and events. Keep events short and report failed steps as `failed`.
 
-Never shrink output with `head | tail | grep | sed | awk` or `echo`
-decoration. Those pipes swallow the error lines you actually need and
-mask exit codes. Run the bare command via `runner_start`: the full
-output is stored, error conditions surface automatically (`warnings`,
-`failedSections`, `stderrSample`, `testSummary`), and you filter
-AFTER capture -- repeatably -- with `runner_grep`, `runner_section`,
-or `runner_status`'s embedded `grep`. This is why `runner_start`
-gates filter pipes and `&&/||/;` chains.
+The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. All non-Git directories share one history, including bulk purge, under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
-## Multi-step chains (&&, ||, ;) -- two ways out
+## Test results
 
-A `&&`/`||`/`;` chain is gated. The rejection NAMES the offending
-operator and hands you two fixes; pick one, don't re-derive it:
+Run `go test -v ./...` or `python -m pytest -v` directly for named tests. Runner recognizes their output in the first 60 stdout lines. For long quiet suites, set `parser:"pytest"` on start. Read `parserUsed` and `testSummary` first.
 
-- **Split it.** Run each step as its own `runner_start`, in order.
-  The gate response includes the exact per-step commands ready to
-  dispatch. Best for a few steps. Caveat: separate runs do NOT share
-  shell state -- a `cd` or env var from step 1 is gone by step 2, so
-  fold it into that step's own `cmd` (or use `cwd=`).
-- **Script it.** Put the steps in a script (below). Best for
-  repeated or complex work.
+- `status` can be `running`, `incomplete` (ended without a summary), `passed`, `failed`, `packages_ok` (success without individual counts) or `no_tests`. Pytest groups named tests by file. Use `-v` for individual results. If `tests.perTestCountsAvailable:false`, use package totals. Check `testSummary.packages.incomplete` for unfinished tests and `unknownSections` for unfinished instrumented sections.
+- Read `failures[].detail`. A pytest `collection` failure identifies a file that could not load. Use `nextCalls` for section results or search the same run with `runner_grep` using the file or assertion from the failure. Green runs can include `slowestPackages`.
+- Compact results suppress passing events and repeated details. Counts appear under `delta.suppressed*`. Use `verbose:true` for event fields. Long messages may be shortened. Failed adapter runs omit redundant warnings.
 
-The only reason to keep a chain as one command is genuine shared
-shell state that neither fix covers (e.g. `cd x && ./run`); then
-re-send with `noScrub: true`.
+## Agent conversations
 
-## Reusable scripts over bash one-liners
+Use `research_and_code_assistant_agent` with `ask`. Omit `agent` to use `agents.default` for new conversations. Use `listModels:true` for model guidance. Delegated agents can act without confirmation. Use trusted projects. For parallel work, partition files, dispatch with `blocking:false` and poll each `runId` alone.
 
-Multi-step work belongs in a script (`scripts/` in the project, or
-`.runner/scripts/`) taking CLI parameters -- not a quoted `bash -c`
-chain that needs escape gymnastics. Scripts are rerunnable,
-reviewable, and diffable. Optionally source the runner-supplied
-libraries (call `runner_helpers` for paths and paste-ready snippets)
-to emit sections/metrics/events that `runner_section` reads as
-structure. Never hand-write `::run::` protocol lines.
-
-## Facts the tool descriptions don't cover
-
-**Run dir layout.** `<git-root>/.runner/<runId>/` holds `stdout.log`,
-`stderr.log`, `meta.json`. For sub-agent runs, `stdout.log` is the
-conversation text only; `stderr.log` is the raw backend event stream
-(NDJSON); prior prompts archive to `prompts/<N>.md`. `runner_grep`
-scopes to the current turn unless `allTurns: true`.
-
-**Test runs: the normalized testSummary.**
-
-`go test` and `pytest` are auto-detected from their output -- no
-instrumentation, no flag. When detected, `parserUsed` is set
-(`"go-test"` / `"pytest"`) and `testSummary` is the AUTHORITATIVE view.
-Read it first; it is framework-agnostic on purpose, so the same keys
-mean the same thing whichever runner produced them:
-
-- `testSummary.framework` -- which adapter ran.
-- `testSummary.status` -- `passed` (per-test data, all green),
-  `failed`, `packages_ok` (packages green but no per-test breakdown,
-  e.g. `go test ./...` without `-v` -- this IS success, not "no tests
-  ran"), or `no_tests`.
-- `testSummary.packages` -- `{run, passed, failed}`. For pytest each
-  test FILE counts as a package.
-- `testSummary.tests` -- `{passed, failed, skipped}` when per-test
-  counts exist, else `perTestCountsAvailable:false` + a hint (trust
-  `packages` in that case).
-- `testSummary.failures[]` -- one entry per failing test, each with
-  the assertion `detail` inlined (testify blocks, plain `t.Error`,
-  and pytest reasons are captured + cleaned), plus a `logRef
-  {section, fromLine, toLine}` you can hand to `runner_section`. On a
-  common handful of failures you can usually fix the bug from this
-  alone -- no drill-down round-trip.
-- `testSummary.nextCalls` -- ready-to-dispatch `{tool, args, purpose}`
-  (one `runner_section` per failed package). Call them directly
-  instead of parsing prose.
-- `testSummary.slowestPackages` -- top few by duration, green runs
-  only.
-
-The response is proportional to FAILURES, not suite size: a green
-93-package run collapses to a compact summary; a red run inlines
-exactly the failing tests. The full per-package/per-test stream always
-stays on disk -- reach it with `runner_section`, `runner_grep`, or
-`verbose:true`. If an adapter run FAILED, the redundant `warnings`
-block is intentionally omitted (the failures are already in
-`testSummary.failures[]`); `warnings` still appears for a GREEN run
-with error-shaped output ("don't trust a green result").
-
-**Other response fields.**
-
-- `delta.suppressedTestEvents` = passing/skipped per-test events
-  filtered out; `delta.suppressedSectionEvents` = passing-package
-  section/metric events; `delta.suppressedDetailEvents` = raw
-  assertion-detail lines already inlined in `testSummary.failures[]`.
-  Each is a count with a hint; `verbose:true` (or `runner_section`)
-  restores the raw stream. For an adapter run, `delta.newEvents`
-  keeps only failing-test markers and failed-section boundaries.
-- `delta` cursors are per-caller (the `agent` param on
-  `runner_status`), so two agents can poll one run without stealing
-  each other's "new output".
-- `unknownSections` = sections still open at process exit -- the run
-  crashed mid-way through them.
-
-**Getting the adapter to engage.** Detection sniffs the first ~60
-lines. `go test` is recognized immediately (`=== RUN` / `ok pkg`).
-pytest is recognized by its session banner, `-v` per-test lines, or
-the `N passed in Xs` result line. A long `-q` pytest run whose only
-signal is a result line far past the sniff window may not
-auto-detect -- pass `parser: "pytest"` to `runner_start` to force it.
-To fix a failure, read `testSummary.failures[].detail` first; fall
-back to `runner_section` (via the supplied `nextCalls`) only when you
-need the full traceback.
-
-**Sub-agent response shape.** A `research_and_code_assistant_agent`
-call returns the peer agent's answer decision-first, not a transcript:
-
-- `finalReply.text` -- the sub-agent's COMPLETE reply for the turn.
-  This is the answer; read it, don't go hunting in the logs.
-- `agent` block -- `runtime` (opencode/claude/codex), `turn` count,
-  `backendSessionId`, `toolCallCount`, `tokensSoFar`, `lastReason`
-  (`completed` / `interrupted`). Confirms which backend ran and how
-  much work it did.
-- `transcriptHint` -- points at `stdout.log` (rendered transcript) for
-  the full turn-by-turn detail; drill in with `runner_grep` /
-  `runner_section` only when `finalReply` isn't enough.
-- Still running? A blocking call that hits the wait window (or any
-  `blocking:false` dispatch) returns `stillRunning` + a follow-up hint;
-  poll with `runId` alone (no `ask`) to collect `finalReply` when
-  ready. `runner_list` flags a wedged turn as `stalled:true` + `idleSec`.
-- `terminal` vs `state` -- for a sub-agent run `terminal:true` means the
-  TURN's outcome is final (`agent.turnState`: `complete` / `interrupted`
-  / `failed`), and `result` follows it. `state` and `exitCode` describe
-  the backend PROCESS, which can outlive its reply by a moment: you may
-  see `terminal:true` with `state:"running"` and `agent.processAlive`.
-  The reply is complete -- do not poll for `state:"exited"`. `runner_list`
-  shows the same thing as `agent.turnState` + `processLingering:true`.
-
-**Sub-agent turn recovery.**
-
-- `interrupted` in a response means the backend's LLM call failed
-  (rate limit, API error). The session survives -- send a new `ask`
-  on the same runId to resume.
-- A new `ask` on a runId auto-kills any in-flight turn first; that is
-  the idiom for "stop what you're doing, do this instead".
-  `runner_kill` also preserves the conversation (its response carries
-  a resumeHint).
-- Token total dropping sharply between turns while cache reads spike
-  means the backend compacted its context: intent survives,
-  mechanical specifics don't. Restate file:line locations and exact
-  symbol names in the next ask.
-
-**Parallel dispatch.** `blocking: true` calls serialize on the MCP
-transport. To actually run sub-agents in parallel, dispatch each with
-`blocking: false` and poll the runIds afterward. Runner does not
-protect two sub-agents editing the same files -- partition the work.
+- Read `finalReply.text`. For agents, `terminal` and `result` follow `agent.turnState` (complete, interrupted or failed). The process may still be shutting down. A complete reply needs no further poll. Check `runner_list` for `processLingering` or `stalled` and `idleSec`.
+- A new `ask` with `runId` immediately interrupts the active turn. If no provider session ID was captured, `agent.contextReset` warns that the replacement starts without prior memory. To stop without redirecting, use `runner_kill`. Resume an interrupted session with a fresh ask. Restate important file locations after context compaction.
+- To adopt an external session, pass its native ID as `runId` with `ask`. Specify the backend if ambiguous. The session's own project takes precedence.
+- `prompt.md` holds the current ask, `prompts/<N>.md` earlier asks. Stdout holds the transcript and stderr the raw provider events. Use `runner_grep` for the current turn or `allTurns:true` for history.

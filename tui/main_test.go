@@ -11,6 +11,31 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+func TestSSHStartDoesNotForwardViewerDirectory(t *testing.T) {
+	values := map[string]string{"cmd": "hostname", "remoteHost": "example"}
+	for _, path := range []string{"", "D:/src/target"} {
+		values["remoteCwd"] = path
+		args, _, err := buildActionArgs("/tmp/viewer", appAction{Command: "start"}, nil, values)
+		text := strings.Join(args, " ")
+		if err != nil || strings.Contains(text, "/tmp/viewer") || !strings.Contains(text, "--remote-host=example") ||
+			strings.Contains(text, "--cwd="+path) != (path != "") {
+			t.Fatalf("ssh start %q: %v", args, err)
+		}
+	}
+}
+
+func TestStartSanityFilterOptOut(t *testing.T) {
+	for _, bypass := range []string{"", "false", "true"} {
+		command := "echo ok | consumer"
+		values := map[string]string{"cmd": command, "bypassSanityFilter": bypass}
+		args, _, err := buildActionArgs("/tmp/project", appAction{Command: "start"}, nil, values)
+		if err != nil || args[1] != "--cmd="+command ||
+			strings.Contains(strings.Join(args, " "), "--bypass-sanity-filter") != (bypass == "true") {
+			t.Fatalf("start bypass=%q args=%q err=%v", bypass, args, err)
+		}
+	}
+}
+
 func TestSortJobsOldestFirst(t *testing.T) {
 	jobs := []runSummary{
 		{RunID: "newest", StartedAt: 300},
@@ -172,7 +197,7 @@ func TestBuildGrepActionArgsFromFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"grep", "--run-id", "run-1", "--pattern", "panic|FAIL",
+		"grep", "--run-id", "run-1", "--pattern=panic|FAIL",
 		"--stream", "stderr", "--cwd", "/tmp/project", "--pretty",
 		"--B", "2", "--A", "3", "--limit", "25", "--ignore-case",
 	}
@@ -406,5 +431,60 @@ func TestCompletedAgentTurnShowsDoneWhileProcessRuns(t *testing.T) {
 	}
 	if got := statusBadge("exited", "success", "complete"); !strings.Contains(got, "EXITED") {
 		t.Fatalf("exited badge = %q, want EXITED", got)
+	}
+}
+
+func TestRemoteJobContext(t *testing.T) {
+	m := newModel("/origin", "")
+	m.width = 120
+	m.jobsVP.Width = 32
+	m.jobs = []runSummary{{RunID: "one", Name: "build", State: "running", RemoteSession: true, Cwd: "/other/app"}}
+	m.selectedIdx = 0
+	if !strings.Contains(m.renderJobLine(0, m.jobs[0]), "↗ build") || !strings.Contains(m.renderHeader(), "remote /other/app") {
+		t.Fatalf("missing remote context: %s", m.renderHeader())
+	}
+	m.jobs[0].RemoteSession = false
+	if strings.Contains(m.renderJobLine(0, m.jobs[0]), "↗") || strings.Contains(m.renderHeader(), "remote ") {
+		t.Fatal("local job marked as remote")
+	}
+	if !strings.Contains(m.renderHeader(), "/other/app") {
+		t.Fatal("missing local working directory")
+	}
+	m.jobs[0] = runSummary{State: "unavailable", RemoteSession: true, RemoteRunnerDir: "/offline/.runner"}
+	if isActiveRun(m.jobs[0]) || !strings.Contains(m.renderHeader(), "/offline/.runner") {
+		t.Fatal(m.renderHeader())
+	}
+}
+
+func TestRemoteActionDirectory(t *testing.T) {
+	job := &runSummary{RemoteSession: true, Cwd: "/other/nested", RunID: "remote"}
+	for _, a := range buildActions() {
+		check := func(fields map[string]string, want string) {
+			t.Helper()
+			args, _, err := buildActionArgs("/here", a, job, fields)
+			if err != nil || !strings.Contains(strings.Join(args, " "), "--cwd "+want) {
+				t.Fatalf("%s cwd expected %s, got %v (%v)", a.Name, want, args, err)
+			}
+		}
+		if a.NeedsSelection {
+			check(nil, job.Cwd)
+		} else {
+			check(nil, "/here")
+		}
+		if a.Command == "purge" {
+			check(map[string]string{"mode": "run-id", "value": job.RunID}, job.Cwd)
+		}
+	}
+}
+
+func TestDuplicateLabelsOnlyDecorateViewport(t *testing.T) {
+	m := newModel("/here", "")
+	m.jobsVP = viewport.New(40, 6)
+	m.jobs = []runSummary{{RunID: "id-a1b2", Name: "build"}, {RunID: "id-c3d4", Name: "build"}, {RunID: "id-abcd", Name: "serve"}}
+	m.selectedIdx = 1
+	m.refreshJobsViewport(true)
+	got := m.jobsVP.View()
+	if !strings.Contains(got, "build · a1b2") || !strings.Contains(got, "build · c3d4") || strings.Contains(got, "abcd") || m.selectedJob().RunID != "id-c3d4" || m.selectedJob().Name != "build" {
+		t.Fatal(got)
 	}
 }

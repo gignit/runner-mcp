@@ -1,66 +1,28 @@
-"""
-claude -- agent runtime helper (Claude Code via the Agent SDK).
-
-Implements the same three-function registry contract as lib/agents/opencode
-(see agents/__init__.py): build_cmd / extract / compact_view. One turn is
-one spawn of lib/agents/claude_runner.mjs, which drives the
-@anthropic-ai/claude-agent-sdk and writes:
-
-    stdout.log  -- the sub-agent's conversational text (assistant text blocks)
-    stderr.log  -- the complete SDK message stream as NDJSON, one message
-                   per line, plus the claude subprocess's free-form stderr
-
-SDK message shapes we consume (all carry `session_id`):
-
-    {type: "system",    subtype: "init", ...}
-    {type: "assistant", message: {content: [{type:"text"|"tool_use",...}],
-                                  usage: {...}}}
-    {type: "user",      message: {content: [{type:"tool_result",
-                                              tool_use_id, content, is_error}]}}
-    {type: "result",    subtype: "success" | "error_*", result?, usage,
-                        num_turns, is_error}
-    {type: "runner_error", message}   # synthetic, from claude_runner.mjs
-
-A turn is complete when a `result` message with subtype "success" exists;
-a terminal run without one is classified as interrupted (mirroring
-opencode's reason=stop logic).
-
-Requires `claude` on PATH at runtime (claude_runner.mjs enforces this),
-exactly as the opencode backend requires `opencode`.
-"""
+"""Claude Code print mode with JSONL events and persisted UUID sessions."""
 
 from __future__ import annotations
 
 import json
-import re
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
-# Shared plumbing with the opencode backend -- same package, same shapes.
-from .opencode import (
+from core.config import agent_executable
+
+from .common import (
     _current_turn_byte_bounds,
     _output_line_count,
+    _python_sh,
     _sh_path,
     _sh_quote,
     _summarize_tool_input,
     _tool_one_liner,
+    event_object,
+    turn_view,
 )
-
-# Resolved at import time. Runner script sits next to this file.
-_RUNNER_SCRIPT = Path(__file__).resolve().parent / "claude_runner.mjs"
-
-# Claude session ids are plain UUIDs (any version: normally v4, but callers
-# can pre-assign arbitrary UUIDs via `claude --session-id`, including
-# v7-shaped ones that collide with runner runId shape).
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-    re.IGNORECASE,
-)
-
-
-def looks_like_session_id(s: str) -> bool:
-    """Shape check only -- use find_session() to verify existence."""
-    return bool(_UUID_RE.match(s or ""))
+from .common import uuid_session_id as looks_like_session_id
 
 
 def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | None:
@@ -99,10 +61,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
                 for i, line in enumerate(f):
                     if i >= 50:
                         break
-                    try:
-                        rec = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
+                    rec = event_object(line) or {}
                     c = rec.get("cwd")
                     if isinstance(c, str) and c:
                         return c
@@ -119,9 +78,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
         if caller and c and str(Path(c).resolve()) == caller:
             best, best_cwd = m, c
             break
-    same = bool(
-        caller and best_cwd and str(Path(best_cwd).resolve()) == caller
-    )
+    same = bool(caller and best_cwd and str(Path(best_cwd).resolve()) == caller)
     return {
         "projectDir": best_cwd,
         "sameProject": same,
@@ -129,59 +86,68 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     }
 
 
-def runner_script_path() -> Path:
-    return _RUNNER_SCRIPT
+MODELS_NOTE = "Advisory Claude Code catalog. Full model IDs are also accepted."
 
 
-# Shown by the `models` CLI command next to this backend's list. The SDK's
-# supportedModels() is ADVISORY, not exhaustive: model selection is passed
-# through to Claude Code unvalidated, so ids the SDK doesn't report --
-# e.g. claude-fable-5 -- still work.
-MODELS_NOTE = (
-    "Advisory list from the Agent SDK's supportedModels(). Not exhaustive: "
-    "any model id Claude Code accepts works even if not listed here "
-    "(e.g. claude-fable-5); it is passed through unvalidated."
-)
+def command() -> list[str]:
+    """Prefer the operator's override, then PATH and the native install."""
+    for candidate in (agent_executable("claude"), "claude", str(Path.home() / ".local/bin/claude")):
+        path = shutil.which(candidate) if candidate else None
+        if not path:
+            continue
+        if os.name == "nt" and path.lower().endswith(".cmd"):
+            # Use the npm entry point directly for model listing and agent turns.
+            cli = Path(path).parent / "node_modules/@anthropic-ai/claude-code/cli.js"
+            if cli.is_file():
+                return [shutil.which("node") or "node", str(cli)]
+        return [path]
+    return ["claude"]
 
 
-def available_models() -> list[dict[str, Any]]:
-    """Models reported by the Agent SDK, for the `models` CLI command.
-
-    Shells out to `node claude_runner.mjs --list-models`, which asks a
-    promptless SDK session for supportedModels() and prints a JSON array
-    of {value, displayName, description}. Returns
-    [{"model": value, "description": "displayName -- description"}, ...];
-    empty when node/claude is missing or the SDK errors (callers treat
-    that as "no models found", same as the opencode backend).
-    """
-    import subprocess
+def available_models() -> list[dict]:
+    """Initialize a promptless CLI session, the native equivalent of supportedModels()."""
+    request = dict(type="control_request", request_id="models", request=dict(subtype="initialize"))
     try:
         proc = subprocess.run(
-            ["node", str(_RUNNER_SCRIPT), "--list-models"],
+            [
+                *command(),
+                "-p",
+                "--verbose",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--strict-mcp-config",
+            ],
+            input=json.dumps(request) + "\n",
             capture_output=True,
-            text=True,
-            timeout=60,
+            encoding="utf-8",
+            timeout=15,
+            check=True,
         )
     except (OSError, subprocess.SubprocessError):
         return []
-    if proc.returncode != 0:
-        return []
-    try:
-        raw = json.loads(proc.stdout.strip() or "[]")
-    except json.JSONDecodeError:
-        return []
-    out: list[dict[str, Any]] = []
-    for m in raw:
-        if not isinstance(m, dict) or not m.get("value"):
+    for line in proc.stdout.splitlines():
+        try:
+            message = json.loads(line)
+            response = message["response"]
+            if response["request_id"] != "models":
+                continue
+            models = response["response"]["models"]
+        except (ValueError, TypeError, KeyError):
             continue
-        desc = " -- ".join(
-            s for s in (m.get("displayName"), m.get("description")) if s
-        )
-        entry: dict[str, Any] = {"model": m["value"]}
-        if desc:
-            entry["description"] = desc
-        out.append(entry)
-    return out
+        if isinstance(models, list):
+            return [
+                dict(
+                    model=item["value"],
+                    description=" -- ".join(
+                        value for value in (item.get("displayName"), item.get("description")) if value
+                    ),
+                )
+                for item in models
+                if isinstance(item, dict) and item.get("value")
+            ]
+    return []
 
 
 def validate_model(model: str) -> tuple[bool, list[str]]:
@@ -195,7 +161,9 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     that's the likeliest cross-backend mistake.
     """
     hints = [
-        "sonnet", "opus", "haiku",
+        "sonnet",
+        "opus",
+        "haiku",
         "(or a full model id like claude-sonnet-5)",
     ]
     if not model or "/" in model:
@@ -204,21 +172,22 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
 
 
 def build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str:
-    """Build the shell command runner should exec for one turn.
+    exe = " ".join(_sh_path(arg) for arg in command())
+    return render_command(prompt_path, turn_command(session_id, model, _sh_quote, exe))
 
-        node <claude_runner.mjs> --prompt-file prompt.md [--session SID] [--model M]
 
-    The runner script does the stdout/stderr split itself (no pipe), so
-    stdout.log gets the rendered conversation and stderr.log the raw
-    NDJSON -- same contract as the opencode pipeline.
-    """
-    session_flag = f" --session {_sh_quote(session_id)}" if session_id else ""
-    model_flag = f" --model {_sh_quote(model)}" if model else ""
-    return (
-        f"node {_sh_path(_RUNNER_SCRIPT)} "
-        f"--prompt-file {_sh_path(prompt_path)}"
-        f"{session_flag}{model_flag}"
-    )
+def turn_command(session_id, model, quote, exe="claude"):
+    parts = [exe, "-p --verbose --output-format stream-json --dangerously-skip-permissions"]
+    if session_id:
+        parts.append("--resume " + quote(session_id))
+    if model:
+        parts.append("--model " + quote(model))
+    return " ".join(parts)
+
+
+def render_command(prompt_path, cmd):
+    renderer = Path(__file__).with_name("claude_render.py")
+    return f"{_python_sh()} {_sh_path(renderer)} {cmd} < {_sh_path(prompt_path)}"
 
 
 def extract(rdir: Path) -> dict[str, Any]:
@@ -246,14 +215,15 @@ def extract(rdir: Path) -> dict[str, Any]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     continue
                 sid = ev.get("session_id")
-                if sid and out["sessionId"] is None:
+                if isinstance(sid, str) and sid and out["sessionId"] is None:
                     out["sessionId"] = sid
                 kind = ev.get("type", "")
+                if kind in ("assistant", "user") and not isinstance(ev.get("message"), dict):
+                    continue
                 if kind == "assistant":
                     content = ((ev.get("message") or {}).get("content")) or []
                     for block in content:
@@ -279,8 +249,7 @@ def _usage_total(usage: Any) -> int | None:
         return None
     total = 0
     seen = False
-    for key in ("input_tokens", "cache_read_input_tokens",
-                "cache_creation_input_tokens", "output_tokens"):
+    for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
         v = usage.get(key)
         if isinstance(v, (int, float)):
             total += int(v)
@@ -323,9 +292,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    ev = json.loads(raw)
-                except json.JSONDecodeError:
+                ev = event_object(raw)
+                if ev is None:
                     # The claude subprocess's own stderr (free-form text).
                     # Same classification approach as the opencode parser:
                     # hard API failures fire the interrupt path, other
@@ -336,7 +304,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         or "ratelimit" in text_lc
                         or "overloaded" in text_lc
                         or "credit balance" in text_lc
-                        or "401" in raw or "429" in raw
+                        or "401" in raw
+                        or "429" in raw
                         or "api error" in text_lc
                     )
                     if is_hard_error:
@@ -346,12 +315,14 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                             reason, kind_hint = "Overloaded", "overloaded_error"
                         else:
                             reason, kind_hint = raw[:120], "backend_error"
-                        out.append({
-                            "kind": "backend_event_error",
-                            "errorClass": "BackendStderr",
-                            "errorKind": kind_hint,
-                            "message": reason,
-                        })
+                        out.append(
+                            {
+                                "kind": "backend_event_error",
+                                "errorClass": "BackendStderr",
+                                "errorKind": kind_hint,
+                                "message": reason,
+                            }
+                        )
                         continue
                     if "Error:" in raw or "error:" in raw:
                         out.append({"kind": "backend_error", "text": raw[:240]})
@@ -361,6 +332,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     out.append({"kind": "session_id", "value": sid})
                     seen_sid = True
                 kind = ev.get("type", "")
+                if kind in ("assistant", "user") and not isinstance(ev.get("message"), dict):
+                    continue
                 if kind == "assistant":
                     content = ((ev.get("message") or {}).get("content")) or []
                     for block in content:
@@ -400,27 +373,29 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         tool_ev = tool_by_id.get(block.get("tool_use_id") or "")
                         if tool_ev is None:
                             continue
-                        tool_ev["status"] = (
-                            "error" if block.get("is_error") else "completed"
-                        )
-                        tool_ev["outputLines"] = _tool_result_line_count(
-                            block.get("content"))
+                        tool_ev["status"] = "error" if block.get("is_error") else "completed"
+                        tool_ev["outputLines"] = _tool_result_line_count(block.get("content"))
                 elif kind == "result":
-                    out.append({
-                        "kind": "result",
-                        "reason": ev.get("subtype") or "?",
-                        "tokens": _usage_total(ev.get("usage")),
-                        "text": (ev.get("result") or "").rstrip()
-                                if isinstance(ev.get("result"), str) else "",
-                        "isError": bool(ev.get("is_error")),
-                    })
+                    out.append(
+                        {
+                            "kind": "result",
+                            "reason": ev.get("subtype") or "?",
+                            "tokens": _usage_total(ev.get("usage")),
+                            "text": (ev.get("result") or "").rstrip()
+                            if isinstance(ev.get("result"), str)
+                            else "",
+                            "isError": bool(ev.get("is_error")),
+                        }
+                    )
                 elif kind == "runner_error":
-                    out.append({
-                        "kind": "backend_event_error",
-                        "errorClass": "RunnerError",
-                        "errorKind": "backend_error",
-                        "message": ev.get("message") or "runner_error",
-                    })
+                    out.append(
+                        {
+                            "kind": "backend_event_error",
+                            "errorClass": "RunnerError",
+                            "errorKind": "backend_error",
+                            "message": ev.get("message") or "runner_error",
+                        }
+                    )
     except OSError:
         pass
     return out
@@ -453,16 +428,13 @@ def _terminal_result(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def final_reply(rdir: Path) -> dict[str, Any] | None:
+def final_reply(events: list[dict]) -> dict[str, Any] | None:
     """If the turn has completed (successful result message), return the
     agent's final answer in the shared finalReply shape. Otherwise None."""
-    events = _parse_events(rdir)
     result = _terminal_result(events)
     if result is None:
         return None
-    text = result.get("text") or "\n\n".join(
-        ev["text"] for ev in events if ev["kind"] == "text"
-    ).strip()
+    text = result.get("text") or "\n\n".join(ev["text"] for ev in events if ev["kind"] == "text").strip()
     tool_evs = [ev for ev in events if ev["kind"] == "tool"]
     backend_errs = [ev["text"] for ev in events if ev["kind"] == "backend_error"]
     return {
@@ -474,11 +446,9 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def live_progress(rdir: Path, *, started_at: int | None = None) -> dict[str, Any]:
+def live_progress(events: list[dict]) -> dict[str, Any]:
     """Small "what's happening now" view for an in-flight turn. Same
     shape as opencode.live_progress."""
-    import time
-    events = _parse_events(rdir)
     tool_evs = [ev for ev in events if ev["kind"] == "tool"]
     tokens_so_far: int | None = None
     last_reason: str | None = None
@@ -504,16 +474,14 @@ def live_progress(rdir: Path, *, started_at: int | None = None) -> dict[str, Any
         "lastReason": last_reason,
         "toolCallCount": len(tool_evs),
         "recentToolCalls": [_tool_one_liner(ev) for ev in tool_evs[-5:]],
-        "turnDurationSec": (int(time.time()) - started_at) if started_at else None,
         "backendErrors": backend_errs or None,
     }
 
 
-def _interrupted(rdir: Path) -> dict[str, Any] | None:
+def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     """Detect a recoverable interruption: the turn ended without a
     successful result message AND there's an error signal (errored
     result, synthetic runner_error, or hard stderr error)."""
-    events = _parse_events(rdir)
     if _terminal_result(events) is not None:
         return None
     # An errored result message is the clearest terminal-failure signal.
@@ -537,20 +505,9 @@ def _interrupted(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def compact_view(rdir: Path, *, terminal: bool, started_at: int | None = None) -> dict[str, Any]:
-    """Registry-contract entry point; same precedence as the opencode
-    backend: finalReply > interrupted (only once terminal) > progress."""
-    pg = live_progress(rdir, started_at=started_at)
-    common = {
-        "tokensSoFar": pg["tokensSoFar"],
-        "lastReason": pg["lastReason"],
-        "toolCallCount": pg["toolCallCount"],
-        "turnDurationSec": pg["turnDurationSec"],
-    }
-    fr = final_reply(rdir)
-    if fr is not None:
-        return {"finalReply": fr, "progress": None, "interrupted": None, **common}
-    interrupted = _interrupted(rdir)
-    if interrupted is not None and terminal:
-        return {"finalReply": None, "progress": None, "interrupted": interrupted, **common}
-    return {"finalReply": None, "progress": pg, "interrupted": None, **common}
+def compact_view(rdir: Path, *, terminal: bool) -> dict:
+    events = _parse_events(rdir)
+    progress = live_progress(events)
+    reply = final_reply(events)
+    error = _interrupted(events) if terminal and reply is None else None
+    return turn_view(progress, reply, error)

@@ -7,9 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import runner_core
+from core import (
+    conversations,
+)
 from lib.agents import opencode
-
 
 SESSION_ID = "ses_e4564d9ddffeYQR1DrCUApLIYz"
 
@@ -34,8 +35,7 @@ class OpencodeFindSessionTests(unittest.TestCase):
         self.caller.mkdir()
         self.other = root / "other"
         self.other.mkdir()
-        self.env = mock.patch.dict(
-            os.environ, {"XDG_DATA_HOME": str(self.data)}, clear=False)
+        self.env = mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.data)}, clear=False)
         self.env.start()
         os.environ.pop("OPENCODE_DB", None)
 
@@ -53,6 +53,23 @@ class OpencodeFindSessionTests(unittest.TestCase):
         make_db(self.data / "opencode" / "opencode.db", [(SESSION_ID, str(self.caller))])
         found = opencode.find_session(SESSION_ID, str(self.caller))
         self.assertTrue(found["sameProject"])
+
+    def test_v2_adoption_uses_provider_directory_even_with_an_old_table(self) -> None:
+        db = self.data / "opencode" / "opencode.db"
+        make_db(db, [(SESSION_ID, str(self.other))])
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("ALTER TABLE session RENAME TO session_v2")
+            self.assertIsNone(opencode.find_session("ses_missing", str(self.caller)))
+            self.assertEqual(opencode.find_session(SESSION_ID)["projectDir"], str(self.other))
+            conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)")
+            conn.execute("INSERT INTO session VALUES (?, ?)", (SESSION_ID, str(self.caller)))
+            conn.commit()
+            found = opencode.find_session(SESSION_ID, str(self.caller))
+            self.assertEqual(found["projectDir"], str(self.other))
+            self.assertFalse(found["sameProject"])
+        finally:
+            conn.close()
 
     def test_channel_database_is_searched(self) -> None:
         make_db(self.data / "opencode" / "opencode.db", [])
@@ -89,16 +106,15 @@ class OpencodeFindSessionTests(unittest.TestCase):
             def get(self, name: str):
                 return opencode
 
-        resolved = runner_core._resolve_session_adoption(
-            Registry(), SESSION_ID, None, str(self.caller))
+        resolved = conversations._resolve_session_adoption(Registry(), SESSION_ID, None, str(self.caller))
         self.assertEqual(resolved, {"runtime": "opencode", "projectDir": str(self.other)})
 
     def test_continuation_resolves_session_directory(self) -> None:
         make_db(self.data / "opencode" / "opencode.db", [(SESSION_ID, str(self.other))])
         self.assertEqual(
-            runner_core._session_project_dir(opencode, SESSION_ID, str(self.caller)),
-            str(self.other))
-        self.assertIsNone(runner_core._session_project_dir(opencode, None, str(self.caller)))
+            conversations._session_project_dir(opencode, SESSION_ID, str(self.caller)), str(self.other)
+        )
+        self.assertIsNone(conversations._session_project_dir(opencode, None, str(self.caller)))
 
 
 if __name__ == "__main__":

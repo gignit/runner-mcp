@@ -3,9 +3,9 @@ runner agent runtimes.
 
 Each module in this package represents a backend the
 `research_and_code_assistant_agent` MCP tool can dispatch to. A runtime
-module exposes three functions:
+module implements AgentBackend. The three execution methods are
 
-    build_cmd(prompt_path: Path, session_id: str | None) -> str
+    build_cmd(prompt_path: Path, session_id: str | None, model: str | None = None) -> str
         The shell command to spawn for one conversational turn. Designed
         so the command's stdout becomes runner's stdout.log (rendered
         transcript) and the command's stderr becomes runner's stderr.log
@@ -17,19 +17,22 @@ module exposes three functions:
         by runner on every read; first successful extraction is persisted
         to meta.json so it survives across calls.
 
-    compact_view(rdir: Path, *, terminal: bool, started_at: int|None) -> dict
+    compact_view(rdir: Path, *, terminal: bool) -> dict
         Synthesize the agent-facing response from the backend's event
-        stream. Returns:
+        stream. terminal=True asks for any conclusive result even while
+        the process is alive. Never infer failure from an empty log.
+        Returns:
           {
             finalReply: dict|None,     # focused final answer, when terminal
                 # { text, totalToolCalls, totalTokens, recentToolCalls,
                 #   backendErrors }
+            interrupted: dict|None,    # explicit failure with reason, code, kind
             progress:   dict|None,     # in-flight progress, when running
                 # { currentActivity, tokensSoFar, lastReason, toolCallCount,
-                #   recentToolCalls, turnDurationSec, backendErrors }
+                #   recentToolCalls, backendErrors }
             # Common summary fields lifted regardless of state:
             tokensSoFar: int|None, lastReason: str|None,
-            toolCallCount: int, turnDurationSec: int|None,
+            toolCallCount: int,
           }
         Each backend implements this in its own shape since event formats
         differ. The key design rule: `finalReply.text` carries the sub-
@@ -40,6 +43,9 @@ module exposes three functions:
         for runner_grep / runner_section drill-down.
 
 Optionally a runtime module may also expose:
+
+    command() -> list[str]
+        CLI prefix shared by dispatch and diagnostics. Defaults to the plugin name.
 
     available_models() -> list[dict]
         [{"model": id, "description"?: str}, ...] -- what the `models`
@@ -53,33 +59,41 @@ Optionally a runtime module may also expose:
     validate_model(model) -> tuple[bool, list[str]]
         Pre-spawn check of a --model override; absent = accept anything.
 
-    looks_like_session_id(s) -> bool
-        Shape claim used by session adoption (opencode 'ses_...',
-        claude/codex UUID). Absent = the runtime never claims an id, except
-        when --agent selected it explicitly.
+Session adoption also requires both looks_like_session_id(value) and
+find_session(session_id, cwd). Use common.session_matcher(pattern) for a
+full regex match or reuse common.uuid_session_id. The finder must verify
+the transcript and return {projectDir, sameProject} or None.
 
-    find_session(session_id, cwd) -> dict | None
-        On-disk verification for adoption. None = no such session.
-        Otherwise {"projectDir": str|None, "sameProject": bool, ...};
-        when the session belongs to another project, runner spawns the
-        backend in projectDir so resumed sessions retain their original
-        cwd while the run dir stays in the active project's run root.
-        Absent = adoption is unvalidated (opencode).
-
-Adding a new agent backend (e.g. 'codex') = one new module in this
-package implementing those three functions, plus one new entry in
-AGENT_REGISTRY below.
+Add a module here and its name and description to registry.json. The MCP
+schema and Python dispatcher both read that manifest.
 """
 
 from __future__ import annotations
 
-from . import claude, codex, opencode
+import importlib
+import json
+from pathlib import Path
+from typing import Protocol, runtime_checkable
 
-AGENT_REGISTRY = {
-    "opencode": opencode,
-    "claude": claude,
-    "codex": codex,
-}
+_manifest = json.loads(Path(__file__).with_name("registry.json").read_text(encoding="utf-8"))
+DEFAULT_AGENT = _manifest["default"]
+AGENT_REGISTRY = _manifest["agents"]
+errors: dict[str, str] = {}
+
+
+@runtime_checkable
+class AgentBackend(Protocol):
+    def build_cmd(self, prompt_path: Path, session_id: str | None, model: str | None = None) -> str: ...
+    def extract(self, rdir: Path) -> dict: ...
+    def compact_view(self, rdir: Path, *, terminal: bool) -> dict: ...
+    def looks_like_session_id(self, value: str) -> bool: ...
+    def find_session(self, session_id: str, cwd: str | None = None) -> dict | None: ...
+
+
+def description() -> str:
+    return f"New conversations use agents.default ({DEFAULT_AGENT} unless configured). Continuations keep their backend. " + " ".join(
+        AGENT_REGISTRY.values()
+    )
 
 
 # Prepended to the FIRST turn of every sub-agent conversation (fresh or
@@ -100,9 +114,17 @@ def frame_first_turn(ask: str) -> str:
     return f"{SUB_AGENT_NOTE}\n\n{ask}"
 
 
-def get(name: str):
-    """Look up an agent runtime module by name. Returns None if unknown."""
-    return AGENT_REGISTRY.get(name)
+def get(name: str) -> AgentBackend | None:
+    if name not in AGENT_REGISTRY or name in errors:
+        return None
+    try:
+        plugin = importlib.import_module(f".{name}", __name__)
+        if not isinstance(plugin, AgentBackend):
+            raise TypeError("incomplete AgentBackend protocol")
+        return plugin
+    except Exception as error:
+        errors[name] = f"{type(error).__name__}: {error}"
+        return None
 
 
 def names() -> list[str]:
@@ -119,6 +141,7 @@ def names() -> list[str]:
 # corresponding log so readers (compact_view, runner_grep, runner_section)
 # can scope to one turn cleanly.
 
+
 def turn_bounds(meta: dict, which: str, turn: int | None = None) -> tuple[int, int]:
     """Return (byte_start, byte_end) for the requested turn's slice.
 
@@ -133,6 +156,7 @@ def turn_bounds(meta: dict, which: str, turn: int | None = None) -> tuple[int, i
     missing -- never silently scope to an empty range.
     """
     import sys
+
     cursors = meta.get("agentTurnCursors") or []
     if not cursors or which not in ("stdout", "stderr"):
         return (0, sys.maxsize)
@@ -155,6 +179,7 @@ def turn_line_bounds(meta: dict, which: str, turn: int | None = None) -> tuple[i
     line_end is exclusive. For the latest turn, line_end is sys.maxsize.
     """
     import sys
+
     cursors = meta.get("agentTurnCursors") or []
     if not cursors or which not in ("stdout", "stderr"):
         return (0, sys.maxsize)

@@ -2,13 +2,13 @@
 runner_win -- the Windows half of runner's process model.
 
 runner_core.py detaches, captures, and kills runs with POSIX primitives
-(double fork + setsid, two ptys, killpg). None of those exist on Windows,
+(start_new_session   , two ptys, killpg). None of those exist on Windows,
 so this module supplies the equivalents and runner_core.py calls into it
 when os.name == "nt":
 
   POSIX                         Windows (this module)
   ----------------------------  ------------------------------------------
-  double fork + setsid          a detached SUPERVISOR process
+  start_new_session             a detached SUPERVISOR process
                                 (`runner_core.py _supervise`) launched with
                                 CREATE_BREAKAWAY_FROM_JOB so it escapes the
                                 agent's Job Object (libuv and most agent
@@ -31,10 +31,9 @@ when os.name == "nt":
   two ptys (line buffering)     two pipes pumped by threads (ConPTY gives a
                                 process ONE console, which would merge
                                 stdout and stderr and inject VT repaints).
-  /bin/bash                     Git Bash (never System32\\bash.exe, which is
-                                WSL), so command gating, .runner/scripts/*.sh
-                                and runnerlog.sh behave exactly as on
-                                macOS/Linux. RUNNER_SHELL overrides it
+  /bin/bash                     PowerShell first, then Git Bash or cmd.
+                                Agent pipelines require Git Bash.
+                                RUNNER_SHELL overrides the default
                                 (bash | pwsh | powershell | cmd | a path).
 
 Only imported on Windows. Standard library only (ctypes).
@@ -49,10 +48,12 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any
+
+from .capture import pump_pipe
+from . import powershell
 
 # -----------------------------------------------------------------------------
 # Win32 API
@@ -180,10 +181,13 @@ def kill_tree(meta: dict[str, Any]) -> bool:
         killed = terminate_job(job)
     for key in ("pid", "supervisorPid"):
         pid = int(meta.get(key) or 0)
-        if pid > 0 and process_alive(pid):
+        created = meta.get("pidCreatedAt" if key == "pid" else "supervisorCreatedAt")
+        if pid > 0 and created and process_alive(pid, created):
             r = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(pid)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 creationflags=CREATE_NO_WINDOW,
             )
             killed = killed or r.returncode == 0
@@ -193,6 +197,7 @@ def kill_tree(meta: dict[str, Any]) -> bool:
 # -----------------------------------------------------------------------------
 # Shell resolution
 # -----------------------------------------------------------------------------
+
 
 def _is_wsl_bash(p: str) -> bool:
     low = p.replace("/", "\\").lower()
@@ -213,8 +218,11 @@ def find_git_bash() -> str | None:
         for root in (g.parent.parent, g.parent.parent.parent):
             cands.append(root / "bin" / "bash.exe")
             cands.append(root / "usr" / "bin" / "bash.exe")
-    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
-                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+    for base in (
+        os.environ.get("ProgramFiles"),
+        os.environ.get("ProgramFiles(x86)"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
+    ):
         if base:
             cands.append(Path(base) / "Git" / "bin" / "bash.exe")
     which_bash = shutil.which("bash")
@@ -226,30 +234,36 @@ def find_git_bash() -> str | None:
     return None
 
 
-def resolve_shell() -> tuple[str, str]:
+def resolve_shell(override: str | None = None, *, agent: bool = False) -> tuple[str, str]:
     """Return (kind, exe) for the shell that runs commands.
 
-    kind is one of bash, pwsh, powershell, cmd. Default: Git Bash, then
-    PowerShell 7, then Windows PowerShell. RUNNER_SHELL picks explicitly.
+    User commands default to PowerShell so Windows paths retain backslashes.
+    Generated agent commands use Bash redirection regardless of that default.
     """
-    want = os.environ.get("RUNNER_SHELL", "").strip()
+    want = (override or os.environ.get("RUNNER_SHELL", "")).strip()
+    if agent:
+        if Path(want).name.lower() not in ("bash.exe", "bash"):
+            want = "bash"
     if want:
         low = Path(want).name.lower().removesuffix(".exe")
         if low in ("bash", "git-bash", "sh"):
-            exe = find_git_bash() if low != "bash" or not Path(want).is_file() else want
-            if exe:
+            exe = want if Path(want).is_file() else find_git_bash()
+            if exe and not _is_wsl_bash(exe):
                 return "bash", exe
+            if agent:
+                raise ValueError("Agent turns require Git Bash. Install Git for Windows and restart the client.")
         elif low in ("pwsh", "powershell", "cmd"):
             exe = want if Path(want).is_file() else shutil.which(low)
             if exe:
                 return low, exe
-    exe = find_git_bash()
-    if exe:
-        return "bash", exe
+        raise ValueError(f"Cannot resolve Windows shell {want!r}. Choose pwsh, powershell, bash or cmd.")
     for kind in ("pwsh", "powershell"):
         exe = shutil.which(kind)
         if exe:
             return kind, exe
+    exe = find_git_bash()
+    if exe:
+        return "bash", exe
     return "cmd", os.environ.get("ComSpec", "cmd.exe")
 
 
@@ -257,8 +271,16 @@ def shell_argv(kind: str, exe: str, cmd: str) -> list[str] | str:
     if kind == "bash":
         return [exe, "-c", cmd]
     if kind in ("pwsh", "powershell"):
-        return [exe, "-NoLogo", "-NoProfile", "-NonInteractive",
-                "-ExecutionPolicy", "Bypass", "-Command", cmd]
+        return [
+            exe,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            powershell.INIT + cmd + powershell.EXIT,
+        ]
     # cmd.exe parses its own command line; hand it over verbatim.
     return f'"{exe}" /d /s /c "{cmd}"'
 
@@ -288,7 +310,11 @@ def _wmi_create(cmdline: str, cwd: str) -> int | None:
     try:
         out = subprocess.run(
             [ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, env=env, timeout=30,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
             creationflags=CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
@@ -301,14 +327,15 @@ def _wmi_create(cmdline: str, cwd: str) -> int | None:
         return None
 
 
-def launch_supervisor(core_path: Path, rdir: Path, cmd: str, cwd: str | None,
-                      name: str, run_id: str) -> str:
+def launch_supervisor(
+    core_path: Path, rdir: Path, cmd: str, cwd: str | None, name: str, run_id: str
+) -> str:
     """Start the detached supervisor for one run. Returns the detach mode:
 
-      "breakaway"  started outside the agent's job (normal case)
-      "free"       the caller was not in a job; nothing to escape
-      "wmi"        job forbade breakaway; created via WMI instead
-      "job-bound"  every escape failed; the run dies with the agent's job
+    "breakaway"  started outside the agent's job (normal case)
+    "free"       the caller was not in a job; nothing to escape
+    "wmi"        job forbade breakaway; created via WMI instead
+    "job-bound"  every escape failed; the run dies with the agent's job
     """
     # The supervisor itself starts in the run dir, so pin the command's cwd
     # now: no cwd means the caller's, as with the POSIX fork.
@@ -327,8 +354,13 @@ def launch_supervisor(core_path: Path, rdir: Path, cmd: str, cwd: str | None,
         (rdir / FILE_SPAWN).write_text(json.dumps(s), encoding="utf-8")
 
     write_spec(False)
-    popen_kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, close_fds=True, cwd=str(rdir))
+    popen_kw = dict(
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        cwd=str(rdir),
+    )
     try:
         subprocess.Popen(argv, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **popen_kw)
         return "breakaway" if jobbed else "free"
@@ -350,6 +382,7 @@ def launch_supervisor(core_path: Path, rdir: Path, cmd: str, cwd: str | None,
 # Supervisor (detached side)
 # -----------------------------------------------------------------------------
 
+
 def read_spec(rdir: Path) -> dict[str, Any]:
     p = rdir / FILE_SPAWN
     spec = json.loads(p.read_text(encoding="utf-8"))
@@ -360,34 +393,17 @@ def read_spec(rdir: Path) -> dict[str, Any]:
     return spec
 
 
-def _pump(src, dst) -> None:
-    fd = src.fileno()
-    while True:
-        try:
-            chunk = os.read(fd, 65536)
-        except OSError:
-            chunk = b""
-        if not chunk:
-            break
-        try:
-            dst.write(chunk)
-            dst.flush()
-        except Exception:
-            pass
-    try:
-        src.close()
-    except Exception:
-        pass
-
-
-def run_child(argv: list[str] | str, cwd: str | None, env: dict[str, str],
-              stdout_path: Path, stderr_path: Path, on_started) -> int:
-    """Run the command with both streams piped into the log files, live.
-    `on_started(proc)` is called once the child exists. Returns the exit code.
-    """
-    out_log = open(str(stdout_path), "ab", buffering=0)
-    err_log = open(str(stderr_path), "ab", buffering=0)
-    try:
+def run_child(
+    argv: list[str] | str,
+    cwd: str | None,
+    env: dict[str, str],
+    stdout_path: Path,
+    stderr_path: Path,
+    on_started,
+) -> tuple[int, str | None]:
+    """Return the child exit code and any pipe or log error separately."""
+    errors: list[str] = []
+    with stdout_path.open("ab", buffering=0) as out_log, stderr_path.open("ab", buffering=0) as err_log:
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.DEVNULL,
@@ -397,21 +413,13 @@ def run_child(argv: list[str] | str, cwd: str | None, env: dict[str, str],
             env=env,
             bufsize=0,
         )
-    except OSError as e:
-        err_log.write(f"runner: failed to start command: {e}\n".encode("utf-8"))
-        out_log.close()
-        err_log.close()
-        return 127
-    on_started(proc)
-    threads = [
-        threading.Thread(target=_pump, args=(proc.stdout, out_log), daemon=True),
-        threading.Thread(target=_pump, args=(proc.stderr, err_log), daemon=True),
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    rc = proc.wait()
-    out_log.close()
-    err_log.close()
-    return rc
+        on_started(proc)
+        threads = [
+            threading.Thread(target=pump_pipe, args=(proc.stdout, out_log, errors)),
+            threading.Thread(target=pump_pipe, args=(proc.stderr, err_log, errors)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return proc.wait(), "; ".join(errors) or None

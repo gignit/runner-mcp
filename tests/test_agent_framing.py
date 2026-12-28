@@ -7,8 +7,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import runner_core
 import lib.agents as agents
+from core import (
+    conversations,
+    settings,
+    storage,
+)
 
 
 class FakeRuntime:
@@ -47,20 +51,20 @@ class WriteTurnPromptsTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_first_turn_backend_reads_framed_prompt(self) -> None:
-        path = runner_core._write_turn_prompts(self.rdir, "do X", 1, agents)
-        self.assertEqual(path.name, runner_core.FILE_BACKEND_PROMPT)
+        path = conversations._write_turn_prompts(self.rdir, "do X", 1, agents)
+        self.assertEqual(path.name, conversations.FILE_BACKEND_PROMPT)
         self.assertEqual((self.rdir / "prompt.md").read_text(), "do X")
         self.assertEqual(path.read_text(), agents.frame_first_turn("do X"))
 
     def test_later_turn_reads_raw_prompt_and_drops_stale_framed_copy(self) -> None:
-        runner_core._write_turn_prompts(self.rdir, "do X", 1, agents)
-        path = runner_core._write_turn_prompts(self.rdir, "now Y", 2, agents)
+        conversations._write_turn_prompts(self.rdir, "do X", 1, agents)
+        path = conversations._write_turn_prompts(self.rdir, "now Y", 2, agents)
         self.assertEqual(path.name, "prompt.md")
         self.assertEqual(path.read_text(), "now Y")
-        self.assertFalse((self.rdir / runner_core.FILE_BACKEND_PROMPT).exists())
+        self.assertFalse((self.rdir / conversations.FILE_BACKEND_PROMPT).exists())
 
     def test_registry_without_framer_sends_raw_prompt(self) -> None:
-        path = runner_core._write_turn_prompts(self.rdir, "do X", 1, object())
+        path = conversations._write_turn_prompts(self.rdir, "do X", 1, object())
         self.assertEqual(path.name, "prompt.md")
 
 
@@ -73,6 +77,7 @@ class CmdAgentFramingTest(unittest.TestCase):
         self.runtime = FakeRuntime()
 
         class Registry:
+            DEFAULT_AGENT = agents.DEFAULT_AGENT
             SUB_AGENT_NOTE = agents.SUB_AGENT_NOTE
             frame_first_turn = staticmethod(agents.frame_first_turn)
 
@@ -83,11 +88,11 @@ class CmdAgentFramingTest(unittest.TestCase):
                 return self.runtime if name == "opencode" else None
 
         patches = [
-            mock.patch.object(runner_core, "_agents_module", return_value=Registry()),
-            mock.patch.object(runner_core, "_spawn_into", return_value=12345),
-            mock.patch.object(runner_core, "_block_until_terminal", return_value=0),
-            mock.patch.object(runner_core, "find_run_root",
-                              return_value=self.project / ".runner" / "runs"),
+            mock.patch.object(conversations, "_agents_module", return_value=Registry()),
+            mock.patch.object(conversations, "_spawn_into", return_value=12345),
+            mock.patch.object(conversations, "_block_until_terminal", return_value=0),
+            mock.patch("core.storage.project_root", return_value=self.project / ".runner"),
+            mock.patch.object(conversations, "find_run_root", return_value=self.project / ".runner"),
         ]
         for p in patches:
             p.start()
@@ -98,24 +103,33 @@ class CmdAgentFramingTest(unittest.TestCase):
 
     def _args(self, ask: str, run_id: str | None = None) -> argparse.Namespace:
         return argparse.Namespace(
-            agent=None, ask=ask, run_id=run_id, cwd=str(self.project),
-            model=None, blocking=True, pretty=False)
+            agent=None,
+            ask=ask,
+            run_id=run_id,
+            cwd=str(self.project),
+            model=None,
+            blocking=True,
+            pretty=False,
+        )
 
     def test_first_turn_framed_continuation_raw(self) -> None:
-        self.assertEqual(runner_core.cmd_agent(self._args("first ask")), 0)
+        self.assertEqual(conversations.cmd_agent(self._args("first ask")), 0)
         first = self.runtime.prompt_paths[-1]
-        self.assertEqual(first.name, runner_core.FILE_BACKEND_PROMPT)
+        self.assertEqual(first.name, conversations.FILE_BACKEND_PROMPT)
         self.assertEqual(first.read_text(), agents.frame_first_turn("first ask"))
         rdir = first.parent
         self.assertEqual((rdir / "prompt.md").read_text(), "first ask")
 
-        run_id = json.loads((rdir / runner_core.FILE_META).read_text())["runId"]
-        self.assertEqual(runner_core.cmd_agent(self._args("second ask", run_id)), 0)
+        run_id = json.loads((rdir / settings.FILE_META).read_text())["runId"]
+        meta = json.loads((rdir / settings.FILE_META).read_text())
+        meta.update(state="exited", agentSessionId="ses_fake")
+        storage._atomic_write_json(rdir / settings.FILE_META, meta)
+        self.assertEqual(conversations.cmd_agent(self._args("second ask", run_id)), 0)
         second = self.runtime.prompt_paths[-1]
         self.assertEqual(second, rdir / "prompt.md")
         self.assertEqual(second.read_text(), "second ask")
         self.assertEqual((rdir / "prompts" / "1.md").read_text(), "first ask")
-        self.assertFalse((rdir / runner_core.FILE_BACKEND_PROMPT).exists())
+        self.assertFalse((rdir / conversations.FILE_BACKEND_PROMPT).exists())
 
 
 if __name__ == "__main__":

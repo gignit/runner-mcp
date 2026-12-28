@@ -5,6 +5,7 @@ emitted its final reply (or a terminal error) the response is terminal, no
 matter whether the process has exited yet, while `state` / `exitCode` keep
 describing the process.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -13,6 +14,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,7 +22,15 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from core import runner_core
+from core import (
+    conversations,
+    lifecycle,
+    polling,
+    scoreboard,
+    settings,
+    storage,
+    supervisor,
+)
 
 
 def ndjson(*events: dict[str, Any]) -> str:
@@ -28,8 +38,10 @@ def ndjson(*events: dict[str, Any]) -> str:
 
 
 STEP_START = {"type": "step_start", "sessionID": "ses_test", "part": {"type": "step-start"}}
-TOOL = {"type": "tool_use", "part": {"type": "tool", "tool": "bash",
-                                     "state": {"status": "completed", "output": "ok"}}}
+TOOL = {
+    "type": "tool_use",
+    "part": {"type": "tool", "tool": "bash", "state": {"status": "completed", "output": "ok"}},
+}
 ERROR = {"type": "error", "error": {"name": "APIError", "data": {"message": "Rate limited"}}}
 
 
@@ -38,8 +50,10 @@ def text(body: str) -> dict[str, Any]:
 
 
 def finish(reason: str) -> dict[str, Any]:
-    return {"type": "step_finish",
-            "part": {"type": "step-finish", "reason": reason, "tokens": {"total": 42}}}
+    return {
+        "type": "step_finish",
+        "part": {"type": "step-finish", "reason": reason, "tokens": {"total": 42}},
+    }
 
 
 COMPLETE_TURN = ndjson(STEP_START, text("the answer"), finish("stop"))
@@ -58,7 +72,7 @@ class AgentRunCase(unittest.TestCase):
         self.procs: list[subprocess.Popen] = []
         self.addCleanup(self._reap)
         # Keep the wait loops instant; no test relies on real elapsed time.
-        fast = mock.patch.object(runner_core, "_next_poll_interval", return_value=0.01)
+        fast = mock.patch.object(polling, "_next_poll_interval", return_value=0.01)
         fast.start()
         self.addCleanup(fast.stop)
 
@@ -71,20 +85,32 @@ class AgentRunCase(unittest.TestCase):
     def live_pid(self) -> int:
         # Own session => own process group, so a kill of the run's group
         # cannot reach the test process.
-        proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=sys.platform != "win32"
+        )
         self.procs.append(proc)
         return proc.pid
 
-    def make_run(self, stderr: str, *, pid: int | None, exit_code: int | None = None,
-                 agent: bool = True, turn_stderr_byte: int = 0) -> Path:
-        run_id = runner_core.gen_run_id()
+    def make_run(
+        self,
+        stderr: str,
+        *,
+        pid: int | None,
+        exit_code: int | None = None,
+        agent: bool = True,
+        turn_stderr_byte: int = 0,
+    ) -> Path:
+        run_id = storage.gen_run_id()
         rdir = self.run_root / run_id
         rdir.mkdir()
-        (rdir / runner_core.FILE_STDOUT).write_text("rendered\n", encoding="utf-8")
-        (rdir / runner_core.FILE_STDERR).write_text(stderr, encoding="utf-8")
+        (rdir / settings.FILE_STDOUT).write_text("rendered\n", encoding="utf-8")
+        (rdir / settings.FILE_STDERR).write_text(stderr, encoding="utf-8")
         now = int(time.time())
         meta: dict[str, Any] = {
             "runId": run_id,
+            "generation": run_id,
+            "runRoot": str(rdir),
+            "pidCreatedAt": lifecycle.process_stamp(pid) if pid else None,
             "name": "opencode-agent-1",
             "startedAt": now - 5,
             "endedAt": None if pid else now,
@@ -94,48 +120,73 @@ class AgentRunCase(unittest.TestCase):
             "parser": "none",
             "blockingMode": True,
         }
+        if settings.IS_WINDOWS and pid:
+            # Exercise the same Job Object termination path as a real run.
+            kernel = settings._win._k32
+            job = kernel.CreateJobObjectW(None, run_id)
+            self.assertTrue(job)
+            self.addCleanup(kernel.CloseHandle, job)
+            proc = next(child for child in self.procs if child.pid == pid)
+            self.assertTrue(kernel.AssignProcessToJobObject(job, int(proc._handle)))
+            meta["jobName"] = run_id
         if agent:
-            meta.update({
-                "agentRuntime": "opencode",
-                "agentTurnCount": 1,
-                "agentTurnCursors": [{
-                    "turn": 1, "startedAt": now - 5,
-                    "stdoutByte": 0, "stderrByte": turn_stderr_byte,
-                    "stdoutLine": 0, "stderrLine": 0,
-                }],
-            })
-        runner_core._atomic_write_json(rdir / runner_core.FILE_META, meta)
+            meta.update(
+                {
+                    "agentRuntime": "opencode",
+                    "agentTurnCount": 1,
+                    "agentTurnCursors": [
+                        {
+                            "turn": 1,
+                            "startedAt": now - 5,
+                            "stdoutByte": 0,
+                            "stderrByte": turn_stderr_byte,
+                            "stdoutLine": 0,
+                            "stderrLine": 0,
+                        }
+                    ],
+                }
+            )
+        storage._atomic_write_json(rdir / settings.FILE_META, meta)
         return rdir
 
     def meta(self, rdir: Path) -> dict[str, Any]:
-        return json.loads((rdir / runner_core.FILE_META).read_text(encoding="utf-8"))
+        return json.loads((rdir / settings.FILE_META).read_text(encoding="utf-8"))
 
     def _call(self, fn, args: argparse.Namespace, rdir: Path | None) -> Any:
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
             if rdir is not None:
-                stack.enter_context(mock.patch.object(
-                    runner_core, "_resolve_run_dir", return_value=rdir))
-            stack.enter_context(mock.patch.object(
-                runner_core, "find_run_root", return_value=self.run_root))
+                stack.enter_context(
+                    mock.patch.object(sys.modules[fn.__module__], "_resolve_run_dir", return_value=rdir)
+                )
+            stack.enter_context(mock.patch.object(scoreboard, "scope_root", return_value=self.run_root))
             stack.enter_context(contextlib.redirect_stdout(out))
             self.assertEqual(fn(args), 0)
         return json.loads(out.getvalue())
 
     def status(self, rdir: Path, *, wait: bool | None) -> dict[str, Any]:
-        args = argparse.Namespace(run_id=rdir.name, cwd=None, wait=wait, agent=None,
-                                  since=None, verbose=False, pretty=False, grep=None)
-        return self._call(runner_core.cmd_status, args, rdir)
+        args = argparse.Namespace(
+            run_id=rdir.name,
+            cwd=None,
+            wait=wait,
+            agent=None,
+            since=None,
+            verbose=False,
+            pretty=False,
+            grep=None,
+        )
+        return self._call(polling.cmd_status, args, rdir)
 
     def poll(self, rdir: Path) -> dict[str, Any]:
         """The dispatch tool's poll mode: runId alone, no ask."""
-        args = argparse.Namespace(run_id=rdir.name, ask=None, agent=None, cwd=None,
-                                  pretty=False, model=None, blocking=True)
-        return self._call(runner_core.cmd_agent, args, rdir)
+        args = argparse.Namespace(
+            run_id=rdir.name, ask=None, agent=None, cwd=None, pretty=False, model=None, blocking=True
+        )
+        return self._call(conversations.cmd_agent, args, rdir)
 
     def list_entry(self, rdir: Path) -> dict[str, Any]:
         args = argparse.Namespace(cwd=None, state=None, name=None, limit=None, pretty=False)
-        runs = self._call(runner_core.cmd_list, args, None)
+        runs = self._call(scoreboard.cmd_list, args, None)
         return next(r for r in runs if r["runId"] == rdir.name)
 
 
@@ -162,7 +213,7 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
         rdir = self.make_run(COMPLETE_TURN, pid=self.live_pid())
         started = time.time()
         self.assert_final(self.status(rdir, wait=True))
-        self.assert_final(self.status(rdir, wait=None))   # blockingMode default
+        self.assert_final(self.status(rdir, wait=None))  # blockingMode default
         self.assertLess(time.time() - started, 5)
 
     def test_poll_mode(self) -> None:
@@ -175,8 +226,19 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
         polled = self.poll(rdir)
         for wait in (False, True):
             status = self.status(rdir, wait=wait)
-            self.assertEqual({k: status.get(k) for k in decision},
-                             {k: polled.get(k) for k in decision})
+            self.assertEqual({k: status.get(k) for k in decision}, {k: polled.get(k) for k in decision})
+
+    def test_finished_turn_age_does_not_grow_with_later_polls(self) -> None:
+        for pid in (self.live_pid(), None):
+            with self.subTest(lingering=bool(pid)):
+                rdir = self.make_run(COMPLETE_TURN, pid=pid, exit_code=None if pid else 0)
+                started = self.meta(rdir)["startedAt"]
+                os.utime(rdir / settings.FILE_STDERR, (started + 3, started + 3))
+                with mock.patch("time.time", return_value=started + 3600):
+                    response = self.status(rdir, wait=False)
+                self.assertEqual(response["agent"]["turnDurationSec"], 3)
+                self.assertEqual(response["durationSec"], 3600 if pid else 5)
+                self.assertTrue(response["terminal"])
 
     def test_process_is_left_alone(self) -> None:
         pid = self.live_pid()
@@ -199,6 +261,18 @@ class CompleteTurnWithLiveProcessTests(AgentRunCase):
 
 
 class RunningTurnTests(AgentRunCase):
+    def test_incomplete_tool_output_cannot_interrupt_a_live_turn(self):
+        partial = '{"type":"item.completed","item":{"aggregated_output":"api error: rate limit'
+        for name in ("claude", "codex", "opencode", "copilot"):
+            with self.subTest(name=name):
+                rdir = self.make_run("null\n[]\n" + partial, pid=self.live_pid())
+                storage._atomic_write_json(
+                    rdir / settings.FILE_META, dict(self.meta(rdir), agentRuntime=name)
+                )
+                response = self.status(rdir, wait=False)
+                self.assertFalse(response["terminal"])
+                self.assertIsNone(self.procs[-1].poll())
+
     def test_in_flight_turn_is_not_terminal(self) -> None:
         rdir = self.make_run(RUNNING_TURN, pid=self.live_pid())
         response = self.status(rdir, wait=False)
@@ -211,7 +285,7 @@ class RunningTurnTests(AgentRunCase):
 
     def test_elapsed_wait_attaches_still_running(self) -> None:
         rdir = self.make_run(RUNNING_TURN, pid=self.live_pid())
-        with mock.patch.object(runner_core, "BLOCKING_WAIT_SEC", 0):
+        with mock.patch.object(polling, "BLOCKING_WAIT_SEC", 0):
             for response in (self.status(rdir, wait=True), self.poll(rdir)):
                 self.assertIs(response["terminal"], False)
                 self.assertIs(response["stillRunning"], True)
@@ -220,8 +294,9 @@ class RunningTurnTests(AgentRunCase):
 
     def test_new_turn_cursor_hides_prior_final_reply(self) -> None:
         # Turn 1's reply is in the append-only log; turn 2 starts after it.
-        rdir = self.make_run(COMPLETE_TURN, pid=self.live_pid(),
-                             turn_stderr_byte=len(COMPLETE_TURN.encode()))
+        rdir = self.make_run(
+            COMPLETE_TURN, pid=self.live_pid(), turn_stderr_byte=len(COMPLETE_TURN.encode())
+        )
         response = self.status(rdir, wait=False)
         self.assertIs(response["terminal"], False)
         self.assertEqual(response["agent"]["turnState"], "running")
@@ -285,8 +360,8 @@ class RegularRunTests(AgentRunCase):
 
 class ListTests(AgentRunCase):
     def age_streams(self, rdir: Path) -> None:
-        old = time.time() - runner_core.AGENT_STALL_SEC - 60
-        for name in (runner_core.FILE_STDOUT, runner_core.FILE_STDERR):
+        old = time.time() - settings.AGENT_STALL_SEC - 60
+        for name in (settings.FILE_STDOUT, settings.FILE_STDERR):
             os.utime(rdir / name, (old, old))
 
     def test_complete_turn_with_live_process_lingers_not_stalls(self) -> None:
@@ -298,11 +373,11 @@ class ListTests(AgentRunCase):
         self.assertEqual(entry["agent"]["turnState"], "complete")
         self.assertIs(entry["processLingering"], True)
         self.assertIs(entry["agent"]["processLingering"], True)
-        self.assertGreaterEqual(entry["idleSec"], runner_core.AGENT_STALL_SEC)
+        self.assertGreaterEqual(entry["idleSec"], settings.AGENT_STALL_SEC)
         self.assertNotIn("stalled", entry)
         self.assertNotIn("stalled", entry["agent"])
         # Not cached while the process is alive, and never killed by a list.
-        self.assertFalse((rdir / runner_core.FILE_LIST_CACHE).exists())
+        self.assertFalse((rdir / settings.FILE_LIST_CACHE).exists())
         self.assertIsNone(self.procs[0].poll())
 
     def test_silent_in_flight_turn_is_still_stalled(self) -> None:
@@ -328,20 +403,19 @@ class ListTests(AgentRunCase):
         self.assertEqual(first["state"], "exited")
         self.assertEqual(first["agent"]["turnState"], "complete")
         self.assertNotIn("processLingering", first)
-        self.assertTrue((rdir / runner_core.FILE_LIST_CACHE).exists())
+        self.assertTrue((rdir / settings.FILE_LIST_CACHE).exists())
         self.assertEqual(self.list_entry(rdir)["agent"]["turnState"], "complete")
 
 
 class FinalizeRunTests(AgentRunCase):
     def finalize(self, rdir: Path, pid: int | None) -> None:
-        stale = dict(self.meta(rdir), pid=4242)   # what the old wrapper holds
-        runner_core._finalize_run(rdir / runner_core.FILE_META,
-                                  rdir / runner_core.FILE_STDOUT, 0, stale, pid=pid)
+        stale = dict(self.meta(rdir), pid=4242)  # what the old wrapper holds
+        supervisor._finalize_run(rdir / settings.FILE_META, rdir / settings.FILE_STDOUT, 0, stale, pid=pid)
 
     def test_stale_finalizer_leaves_new_turn_meta_untouched(self) -> None:
         rdir = self.make_run(COMPLETE_TURN, pid=self.live_pid())
         before = self.meta(rdir)
-        self.finalize(rdir, pid=4242)             # meta.pid is the new turn's
+        self.finalize(rdir, pid=4242)  # meta.pid is the new turn's
         self.assertEqual(self.meta(rdir), before)
 
     def test_stale_finalizer_skips_meta_awaiting_its_new_pid(self) -> None:
@@ -350,7 +424,7 @@ class FinalizeRunTests(AgentRunCase):
         rdir = self.make_run(COMPLETE_TURN, pid=self.live_pid())
         fresh = {k: v for k, v in self.meta(rdir).items() if k != "pid"}
         fresh["state"] = "starting"
-        runner_core._atomic_write_json(rdir / runner_core.FILE_META, fresh)
+        storage._atomic_write_json(rdir / settings.FILE_META, fresh)
         self.finalize(rdir, pid=4242)
         self.assertEqual(self.meta(rdir), fresh)
 
@@ -368,7 +442,7 @@ class FinalizeRunTests(AgentRunCase):
         pid = self.live_pid()
         rdir = self.make_run(COMPLETE_TURN, pid=pid)
         killed = dict(self.meta(rdir), killedAt=123, state="exited", exitCode=-9)
-        runner_core._atomic_write_json(rdir / runner_core.FILE_META, killed)
+        storage._atomic_write_json(rdir / settings.FILE_META, killed)
         self.finalize(rdir, pid=pid)
         self.assertEqual(self.meta(rdir), killed)
 

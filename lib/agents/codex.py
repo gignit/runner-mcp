@@ -15,11 +15,12 @@ import json
 import os
 import re
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
-from .opencode import (
+from core.config import agent_executable
+
+from .common import (
     _current_turn_byte_bounds,
     _exe,
     _output_line_count,
@@ -27,14 +28,12 @@ from .opencode import (
     _sh_path,
     _sh_quote,
     _tool_one_liner,
+    event_object,
+    turn_view,
 )
+from .common import uuid_session_id as looks_like_session_id
 
 _RENDER_SCRIPT = Path(__file__).resolve().parent / "codex_render.py"
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-    re.IGNORECASE,
-)
-
 MODELS_NOTE = (
     "Authoritative catalog from `codex debug models`; explicit --model "
     "values must match a model slug in the effective Codex catalog."
@@ -43,10 +42,6 @@ MODELS_NOTE = (
 
 def render_script_path() -> Path:
     return _RENDER_SCRIPT
-
-
-def looks_like_session_id(value: str) -> bool:
-    return bool(_UUID_RE.fullmatch(value or ""))
 
 
 def _codex_home() -> Path:
@@ -61,10 +56,7 @@ def _session_metadata(path: Path) -> dict[str, Any] | None:
             for line_number, raw in enumerate(stream):
                 if line_number >= 100:
                     break
-                try:
-                    record = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
+                record = event_object(raw) or {}
                 if record.get("type") == "session_meta":
                     payload = record.get("payload")
                     return payload if isinstance(payload, dict) else None
@@ -122,11 +114,7 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
     project_dir = selected_meta.get("cwd")
     if not isinstance(project_dir, str) or not project_dir:
         project_dir = None
-    same_project = bool(
-        caller
-        and project_dir
-        and str(Path(project_dir).resolve()) == caller
-    )
+    same_project = bool(caller and project_dir and str(Path(project_dir).resolve()) == caller)
     return {
         "projectDir": project_dir,
         "sameProject": same_project,
@@ -137,9 +125,11 @@ def find_session(session_id: str, cwd: str | None = None) -> dict[str, Any] | No
 def _catalog() -> list[dict[str, Any]]:
     try:
         proc = subprocess.run(
-            [_exe("codex"), "debug", "models"],
+            [_exe(command()[0]), "debug", "models"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
     except (OSError, subprocess.SubprocessError):
@@ -182,6 +172,10 @@ def validate_model(model: str) -> tuple[bool, list[str]]:
     return (model in valid, valid)
 
 
+def command() -> list[str]:
+    return [agent_executable("codex") or "codex"]
+
+
 def build_cmd(
     prompt_path: Path,
     session_id: str | None,
@@ -194,9 +188,13 @@ def build_cmd(
     The combined bypass flag is supported by both fresh and resumed exec
     turns and matches the Claude backend's unattended permission mode.
     """
-    codex_bin = os.environ.get("RUNNER_MCP_CODEX_BIN") or "codex"
+    cmd = turn_command(session_id, model, _sh_quote, _sh_path(command()[0]))
+    return render_command(prompt_path, cmd)
+
+
+def turn_command(session_id, model, quote, exe="codex"):
     parts = [
-        _sh_quote(codex_bin),
+        exe,
         "exec",
         "--json",
         "--color",
@@ -204,16 +202,16 @@ def build_cmd(
         "--dangerously-bypass-approvals-and-sandbox",
     ]
     if model:
-        parts.extend(["--model", _sh_quote(model)])
+        parts.extend(["--model", quote(model)])
     if session_id:
-        parts.extend(["resume", _sh_quote(session_id), "-"])
+        parts.extend(["resume", quote(session_id), "-"])
     else:
         parts.append("-")
-    return (
-        " ".join(parts)
-        + f" < {_sh_path(prompt_path)}"
-        + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
-    )
+    return " ".join(parts)
+
+
+def render_command(prompt_path, cmd):
+    return cmd + f" < {_sh_path(prompt_path)}" + f" | {_python_sh()} {_sh_path(_RENDER_SCRIPT)}"
 
 
 def _usage_total(usage: Any) -> int | None:
@@ -222,9 +220,7 @@ def _usage_total(usage: Any) -> int | None:
         return None
     input_tokens = usage.get("input_tokens")
     output_tokens = usage.get("output_tokens")
-    if not isinstance(input_tokens, (int, float)) and not isinstance(
-        output_tokens, (int, float)
-    ):
+    if not isinstance(input_tokens, (int, float)) and not isinstance(output_tokens, (int, float)):
         return None
     return int(input_tokens or 0) + int(output_tokens or 0)
 
@@ -322,15 +318,20 @@ def extract(rdir: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as stream:
             for raw in stream:
-                try:
-                    event = json.loads(raw)
-                except json.JSONDecodeError:
+                event = event_object(raw)
+                if event is None:
                     continue
                 kind = event.get("type")
-                if kind == "thread.started" and not out["sessionId"]:
+                if (
+                    kind == "thread.started"
+                    and not out["sessionId"]
+                    and isinstance(event.get("thread_id"), str)
+                ):
                     out["sessionId"] = event.get("thread_id")
                 if kind in ("item.started", "item.completed"):
-                    item = event.get("item") or {}
+                    item = event.get("item")
+                    if not isinstance(item, dict):
+                        continue
                     if _is_tool_item(str(item.get("type") or "")):
                         item_id = str(item.get("id") or "")
                         if item_id:
@@ -389,9 +390,8 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                 raw = raw.strip()
                 if not raw:
                     continue
-                try:
-                    event = json.loads(raw)
-                except json.JSONDecodeError:
+                event = event_object(raw)
+                if event is None:
                     log_line = _TRACING_LINE.match(raw)
                     if log_line:
                         # Codex's own diagnostic log (Rust tracing), e.g. an
@@ -420,12 +420,14 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                     )
                     if hard_error:
                         out.append({"kind": "backend_error", "text": raw[:240]})
-                        out.append({
-                            "kind": "backend_event_error",
-                            "errorClass": "BackendStderr",
-                            "errorKind": "backend_error",
-                            "message": raw[:500],
-                        })
+                        out.append(
+                            {
+                                "kind": "backend_event_error",
+                                "errorClass": "BackendStderr",
+                                "errorKind": "backend_error",
+                                "message": raw[:500],
+                            }
+                        )
                     continue
                 kind = event.get("type")
                 if kind == "thread.started":
@@ -434,7 +436,9 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         out.append({"kind": "session_id", "value": session_id})
                 elif kind in ("item.started", "item.completed"):
                     completed = kind == "item.completed"
-                    item = event.get("item") or {}
+                    item = event.get("item")
+                    if not isinstance(item, dict):
+                        continue
                     item_type = str(item.get("type") or "")
                     if item_type == "agent_message" and completed:
                         text = item.get("text")
@@ -458,20 +462,19 @@ def _parse_events(rdir: Path) -> list[dict[str, Any]]:
                         out.append(tool_event)
                     else:
                         tool_event["name"] = _tool_name(item)
-                        tool_event["description"] = (
-                            _tool_description(item)
-                            or tool_event.get("description")
-                        )
+                        tool_event["description"] = _tool_description(item) or tool_event.get("description")
                         tool_event["status"] = _tool_status(item, completed)
                         output_lines = _tool_output_lines(item)
                         if output_lines is not None:
                             tool_event["outputLines"] = output_lines
                 elif kind == "turn.completed":
-                    out.append({
-                        "kind": "result",
-                        "reason": "completed",
-                        "tokens": _usage_total(event.get("usage")),
-                    })
+                    out.append(
+                        {
+                            "kind": "result",
+                            "reason": "completed",
+                            "tokens": _usage_total(event.get("usage")),
+                        }
+                    )
                 elif kind in ("turn.failed", "error"):
                     out.append(_backend_error(event))
     except OSError:
@@ -486,8 +489,7 @@ def _terminal_result(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def final_reply(rdir: Path) -> dict[str, Any] | None:
-    events = _parse_events(rdir)
+def final_reply(events: list[dict]) -> dict[str, Any] | None:
     result = _terminal_result(events)
     if result is None:
         return None
@@ -496,9 +498,7 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
         if event["kind"] == "text":
             text = event["text"]
     tools = [event for event in events if event["kind"] == "tool"]
-    backend_errors = [
-        event["text"] for event in events if event["kind"] == "backend_error"
-    ]
+    backend_errors = [event["text"] for event in events if event["kind"] == "backend_error"]
     return {
         "text": text,
         "totalToolCalls": len(tools),
@@ -508,12 +508,7 @@ def final_reply(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def live_progress(
-    rdir: Path,
-    *,
-    started_at: int | None = None,
-) -> dict[str, Any]:
-    events = _parse_events(rdir)
+def live_progress(events: list[dict]) -> dict[str, Any]:
     tools = [event for event in events if event["kind"] == "tool"]
     result = _terminal_result(events)
     current = None
@@ -525,22 +520,18 @@ def live_progress(
             "status": latest["status"],
             "startedAtMs": latest.get("startedAtMs"),
         }
-    backend_errors = [
-        event["text"] for event in events if event["kind"] == "backend_error"
-    ]
+    backend_errors = [event["text"] for event in events if event["kind"] == "backend_error"]
     return {
         "currentActivity": current,
         "tokensSoFar": result.get("tokens") if result else None,
         "lastReason": result.get("reason") if result else None,
         "toolCallCount": len(tools),
         "recentToolCalls": [_tool_one_liner(event) for event in tools[-5:]],
-        "turnDurationSec": int(time.time()) - started_at if started_at else None,
         "backendErrors": backend_errors or None,
     }
 
 
-def _interrupted(rdir: Path) -> dict[str, Any] | None:
-    events = _parse_events(rdir)
+def _interrupted(events: list[dict]) -> dict[str, Any] | None:
     if _terminal_result(events) is not None:
         return None
     error = None
@@ -556,38 +547,9 @@ def _interrupted(rdir: Path) -> dict[str, Any] | None:
     }
 
 
-def compact_view(
-    rdir: Path,
-    *,
-    terminal: bool,
-    started_at: int | None = None,
-) -> dict[str, Any]:
-    progress = live_progress(rdir, started_at=started_at)
-    common = {
-        "tokensSoFar": progress["tokensSoFar"],
-        "lastReason": progress["lastReason"],
-        "toolCallCount": progress["toolCallCount"],
-        "turnDurationSec": progress["turnDurationSec"],
-    }
-    reply = final_reply(rdir)
-    if reply is not None:
-        return {
-            "finalReply": reply,
-            "progress": None,
-            "interrupted": None,
-            **common,
-        }
-    interrupted = _interrupted(rdir)
-    if interrupted is not None and terminal:
-        return {
-            "finalReply": None,
-            "progress": None,
-            "interrupted": interrupted,
-            **common,
-        }
-    return {
-        "finalReply": None,
-        "progress": progress,
-        "interrupted": None,
-        **common,
-    }
+def compact_view(rdir: Path, *, terminal: bool) -> dict:
+    events = _parse_events(rdir)
+    progress = live_progress(events)
+    reply = final_reply(events)
+    error = _interrupted(events) if terminal and reply is None else None
+    return turn_view(progress, reply, error)

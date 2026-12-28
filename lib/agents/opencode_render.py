@@ -61,10 +61,12 @@ def main() -> int:
         sys.stderr.flush()
         try:
             ev = json.loads(raw)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             # Non-JSON line -- already mirrored to stderr above; don't
             # pollute stdout with it. (compact_view / _interrupted will
             # pick it up from stderr.log.)
+            continue
+        if not isinstance(ev, dict) or not isinstance(ev.get("part", {}), dict):
             continue
         saw_any_event = True
         kind = ev.get("type", "")
@@ -88,8 +90,7 @@ def main() -> int:
         # via fd inheritance). Emit a one-line pointer so stdout
         # isn't empty when the caller looks at it.
         sys.stdout.write(
-            "[no events] opencode produced no JSON output; "
-            "see stderr.log for the raw cause.\n"
+            "[no events] opencode produced no JSON output; see stderr.log for the raw cause.\n"
         )
         sys.stdout.flush()
     return 0

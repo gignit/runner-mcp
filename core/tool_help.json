@@ -1,0 +1,58 @@
+{
+  "runner_guide": ["Optional reference for workflows, storage, test summaries and session recovery.", {}],
+  "runner_helpers": ["Get runnerlog paths and snippets for instrumenting scripts with sections, events and metrics.", {}],
+  "runner_start": [
+    "Run one command directly. Runner captures output and exit codes. Avoid pipes, redirects, chains and inline code. Use runner_grep for output. Write reusable scripts with CLI options or temporary ones in .runner/scripts/. See runner_helpers. Jobs survive cancelled waits and disconnects except on job-bound Windows hosts. Lost the ID? Check runner_list before retrying. Poll runner_status if stillRunning. List services first, reuse with runner_restart. For new services use blocking:false, then runner_wait_for and runner_status.",
+    {
+      "cmd": "Shell command, including quoted SSH commands.",
+      "cwd": "Execution directory. Cross-project runs appear in both projects. Resolve output paths against returned cwd.",
+      "remoteHost": "Optional SSH alias. Requires remoteHosts.enabled. cwd is on that host. Logs stay local.",
+      "name": "Optional display name. Names can repeat. Use runId for actions.",
+      "description": "Intent shown in list and status.",
+      "blocking": "Default true. False returns immediately.",
+      "parser": "Auto-detect Go tests and pytest by default. Force pytest for long quiet runs.",
+      "bypassSanityFilter": "Default false. Skip checks only for intentional shell composition that may hide output or exit codes."
+    }
+  ],
+  "runner_restart": ["Relaunch a command under the same runId, replacing its logs. Use for services to avoid duplicates. Continue conversations with the agent tool.", {"remoteHost": "SSH alias. Defaults to the original host."}],
+  "runner_status": [
+    "Check state, result, exitCode, endpoints, warnings and new events. Poll until terminal. For tests read testSummary.failures and nextCalls. For agents terminal follows the turn even during process shutdown.",
+    {
+      "agent": "Stable reader ID for independent updates. Default shared within each project.",
+      "since": "Replay events after this line. Use delta.cursor to page.",
+      "verbose": "Include full sections, events and metadata.",
+      "wait": "Defaults to the run's blocking mode. False for an immediate snapshot.",
+      "grep": "Search the run logs by regex.",
+      "grepA": "Lines after.",
+      "grepB": "Lines before.",
+      "grepLimit": "Default 200 unless configured."
+    }
+  ],
+  "runner_section": [
+    "Inspect one script section or test package, including events, metrics and log tails.",
+    {"name": "Section name or package path.", "occurrence": "One-based, default 1.", "verbose": "Include passing and skipped tests.", "grep": "Search the run logs by regex.", "grepA": "Lines after.", "grepB": "Lines before."}
+  ],
+  "runner_wait_for": [
+    "Wait for a log regex. Match the actual ready line. A match, timeout or aborted wait cannot establish success or failure. Check runner_status with wait:false. Waiting never stops the run.",
+    {"pattern": "Python regex.", "stream": "Default both."}
+  ],
+  "runner_grep": [
+    "Search captured logs by regex with line numbers and context. Agent searches default to the current turn.",
+    {"pattern": "Python regex.", "stream": "Default both.", "A": "Lines after.", "B": "Lines before.", "limit": "Default 200 unless configured.", "allTurns": "Search conversation history with turn numbers."}
+  ],
+  "runner_list": ["Recover runs newest first. Use limit:20 for recent history or state:running for live services. Check cwd, startedAt, endpoints and agent turn state before acting by runId.", {"name": "Regex or substring."}],
+  "runner_kill": ["Stop the process group immediately. Check killed. For agents this cancels the turn and preserves a captured session for continuation.", {}],
+  "runner_purge": ["Remove completed history. Outside Git, all non-Git directories share history. Bulk deletes eligible local runs and local references, keeping remote logs. A runId deletes the completed run and its reference. Active runs stay in kept.active.", {"runId": "One verified Runner ID.", "olderThan": "Minimum seconds since exit."}],
+  "research_and_code_assistant_agent": [
+    "Delegate work. Send ask to start, runId alone to poll, runId plus ask to interrupt and redirect or continue. Read finalReply.text when terminal. Use blocking:false for parallel work.",
+    {
+      "ask": "Prompt for this turn.",
+      "runId": "Runner ID or native session ID with ask to adopt in its original project. Specify agent if ambiguous.",
+      "model": "Only override at operator request. Otherwise retain the conversation model.",
+      "cwd": "Backend project takes precedence. Cross-project runs appear in both projects.",
+      "remoteHost": "SSH alias for remote Codex, Claude or OpenCode. Continue using the Runner ID.",
+      "listModels": "List models. Only agent may accompany this flag.",
+      "blocking": "Default true. False returns a runId immediately."
+    }
+  ]
+}
