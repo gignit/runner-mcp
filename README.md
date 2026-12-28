@@ -454,30 +454,33 @@ with a late summary, `"go-test"` to force Go or `"none"` to disable
 automatic adapters. Explicit markers still work. Check `parserUsed` in
 the response. Agent transcripts are separate from command events.
 
-### Command gating (safety + correct usage)
+### Command sanity filter
 
-`runner_start` **runs your command exactly or not at all -- it never
-rewrites it.** Before spawning, it inspects the cmd (without modifying it)
-and gates two patterns, returning an instructional message instead of
-executing:
+Give `runner_start` a single command and set `cwd` separately. For example,
+run `pytest -q` with `cwd: "backend"` and use `runner_grep` to search the
+captured output. A pipeline such as `pytest -q | tail` can return the exit
+code of `tail` and discard the evidence needed to diagnose a failure.
 
-1. **Filter/pager pipes** (`| grep`, `| tail`, `| head`, ...) -- redundant
-   (the runner already captures everything; use `runner_grep` /
-   `runner_section` / `stdout`) and they hide output from the adapters.
-2. **Multi-step chains** joined by `&&`, `||`, `;` or unquoted newlines.
-   Review suggested calls and preserve the original success or failure
-   conditions. A simple `cd worker && pwd` can use `pwd` with an explicit
-   `cwd`. Use a script if steps share shell state.
+The filter checks common pipes, redirects, command chains, substitutions,
+background jobs and inline interpreter flags before launch. A rejection
+returns `executed: false`, the violations and a `scriptsDir` for temporary
+work in the execution project. Runner allocates no job and never rewrites
+the command. Use `blocking: false` to run a service.
 
-Detection covers common `command`, `env` and local `bash -c` or `sh -c`
-forms. It is a heuristic. Quoted SSH commands remain intact. Keep complex
-inline programs in a script with arguments or an input file.
+Keep reusable work in project tooling. Prefer small functions, CLI options
+and meaningful exit codes. Use `runner_helpers` for progress reporting.
+Runner checks the invocation only. It leaves script contents and quoted
+remote shell commands alone.
 
-Why gate instead of silently rewriting? Executing a rewritten command is
-unsafe -- a mis-parse could turn a benign command into a destructive one
-you never wrote. The runner refuses to alter a command; `noScrub: true`
-bypasses the gate and runs the exact string verbatim (e.g. a `cd x &&
-./run` that must share shell state).
+The [rules](core/sanity.py) use the resolved shell's basename. For example,
+`bash`, `/usr/bin/bash` and `C:\Program Files\Git\bin\bash.exe` select
+the same family. PowerShell and cmd have their own quoting and operator
+rules. Unknown shells pass through. This is a heuristic for command quality.
+
+`bypassSanityFilter` defaults to `false`. Set it to `true` only for deliberate
+shell composition. The core CLI accepts `--bypass-sanity-filter` and the
+TUI start form has **Bypass sanity filter**. Bypassing skips the check,
+executes the supplied string unchanged and records the choice in metadata.
 
 ### `.runner/scripts/` -- the home for multi-step runner scripts
 

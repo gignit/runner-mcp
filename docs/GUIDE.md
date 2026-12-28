@@ -9,9 +9,11 @@
 
 ## Output and scripts
 
-Capture the full command before filtering so failures and exit codes survive. Log previews, events, test names, assertions and embedded grep share 64,000 characters per MCP reply. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run. The command gate flags local filter pipes and chains. Preserve any success or failure conditions. Run the split commands with explicit `cwd` and environment because separate runs have separate shells. Quoted remote commands like `ssh host 'cd repo && make'` run intact.
+Capture the full command before filtering so failures and exit codes survive. Log previews, events, test names, assertions and embedded grep share 64,000 characters per MCP reply. For gaps or `outputTruncated`, use `runner_grep`. It searches whole lines and shows text near the match. For `truncated` results, narrow the pattern or read the full logs at `runRoot`. Embedded `grep` in status or section searches the run.
 
-For complex quoting, shared state or repeated steps, save a script in the project or `.runner/scripts/`. Pass inputs as files or arguments, e.g. `python3 .runner/scripts/check.py input.json` from the project root. Use an absolute script path from nested directories. Use `runner_helpers` to emit sections, metrics and events. Keep events short and write detail to the logs. Report failed steps as `failed` and preserve their exit codes. Reserve `noScrub:true` for deliberate verbatim execution.
+Run one command with `cwd`. The sanity filter rejects common pipes, redirects, chains, background jobs, substitutions and inline code before launch. Quoted SSH commands stay intact. Use `blocking:false` for services. Reserve `bypassSanityFilter:true` for deliberate shell composition.
+
+For reusable work, write small functions with CLI options and meaningful exit codes. Put one-off scripts in `.runner/scripts/` under the execution project's Git root. A rejection includes the absolute `scriptsDir`. From nested directories use an absolute script path. Use `runner_helpers` for sections, metrics and events. Keep events short and report failed steps as `failed`.
 
 The execution Git root holds `.runner/<runId>/` with metadata and logs. Across projects, the origin lists a reference to the same ID. For `remoteSession:true`, resolve output paths against `cwd`. Read logs at `runRoot`. All non-Git directories share one history, including bulk purge, under `$XDG_STATE_HOME/runner-mcp/runs` (default `~/.local/state/runner-mcp/runs`).
 
