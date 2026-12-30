@@ -15,6 +15,39 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DistributionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell installer")
+    def test_windows_repeat_install_finds_saved_python(self):
+        # Exercise the installer's actual discovery functions without installing
+        # anything or relying on which Python happens to be on the test PATH.
+        probe = r"""
+        $ErrorActionPreference = 'Stop'
+        $ast = [scriptblock]::Create((Get-Content -Raw ./install.ps1)).Ast
+        foreach ($fn in $ast.FindAll({param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $n.Name -in @('Have', 'Find-Python')
+        }, $true)) { . ([scriptblock]::Create($fn.Extent.Text)) }
+        $InstallDir = $env:TEST_INSTALL
+        $env:PATH = ''
+        $env:RUNNER_PYTHON = $null
+        $record = Join-Path $InstallDir 'python.path'
+        [IO.File]::WriteAllText($record, $env:TEST_PYTHON)
+        if (Find-Python) { throw 'trusted an unmarked installation' }
+        New-Item -ItemType File (Join-Path $InstallDir '.runner-payload') | Out-Null
+        if ((Find-Python) -ne $env:TEST_PYTHON) { throw 'lost saved Python' }
+        [IO.File]::WriteAllText($record, (Join-Path $InstallDir 'missing.exe'))
+        if (Find-Python) { throw 'accepted missing Python' }
+        $env:RUNNER_PYTHON = $env:TEST_PYTHON
+        if ((Find-Python) -ne $env:TEST_PYTHON) { throw 'lost explicit override' }
+        """
+        with tempfile.TemporaryDirectory(prefix="runner install ") as directory:
+            exe = shutil.which("powershell") or shutil.which("pwsh")
+            result = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-Command", probe],
+                env=dict(os.environ, TEST_INSTALL=directory, TEST_PYTHON=sys.executable),
+                cwd=ROOT, text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("git"), "Git worktrees require Git")
     def test_linked_worktree_excludes_logs(self):
         with tempfile.TemporaryDirectory() as d:

@@ -1,9 +1,17 @@
 ## Windows
 
-From a development checkout, run `./build.ps1 -Install`. If `python` resolves
-to the Store alias or an older interpreter, set `$env:RUNNER_PYTHON` to the
-full path of an installed Python 3.10+ executable before building. The
-installer saves this choice without changing the system Python.
+From a development checkout, run `.\build.ps1 -Install`. Runner checks
+`RUNNER_PYTHON`, the interpreter saved by this installation, then
+`python3`, `python` and `py -3`. Each must pass a Python 3.10+ and SQLite
+check before use. If Python is missing from PATH on first install, replace
+the example path below with the full path to your interpreter.
+
+```powershell
+$env:RUNNER_PYTHON = 'C:\Path\To\python.exe'
+.\build.ps1 -Install
+```
+
+Repeat installs reuse the saved interpreter without changing the system Python.
 
 After restarting your client, ask it to call `runner_start` with
 `cmd: "echo ready"`. OpenCode 2.3.2 on Windows can report an empty

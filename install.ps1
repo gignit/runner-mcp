@@ -78,12 +78,22 @@ function Get-Platform {
 function Find-Python {
     $cands = @()
     if ($env:RUNNER_PYTHON) { $cands += , @($env:RUNNER_PYTHON) }
+    # A new shell may not have the override used for the first install.
+    # Recheck this instance's interpreter before searching PATH.
+    $record = Join-Path $InstallDir "python.path"
+    if (Test-Path -LiteralPath (Join-Path $InstallDir ".runner-payload") -PathType Leaf) {
+        $saved = [string](Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+        $saved = $saved.Trim()
+        if ([IO.Path]::IsPathRooted($saved) -and (Test-Path -LiteralPath $saved -PathType Leaf)) {
+            $cands += , @($saved)
+        }
+    }
     $cands += , @("python3"); $cands += , @("python"); $cands += , @("py", "-3")
     foreach ($c in $cands) {
         if (-not (Have $c[0])) { continue }
         try {
             $rest = @($c | Select-Object -Skip 1)
-            $out = & $c[0] @rest -c "import sys, sqlite3; assert sys.version_info >= (3,10); print(sys.version_info[0], sys.executable)" 2>$null
+            $out = & $c[0] @rest -c "import sys, sqlite3; sys.version_info >= (3,10) or sys.exit(1); print(sys.version_info[0], sys.executable)" 2>$null
             if ($LASTEXITCODE -eq 0 -and $out -match '^3 (.+)$') { return $Matches[1].Trim() }
         } catch { }
     }
@@ -113,7 +123,7 @@ function Test-Deps {
     $script:PythonBin = Find-Python
     if ($script:PythonBin) { Ok "python 3 ($($script:PythonBin))" }
     else {
-        Warn "Python 3.10+ is required (the runner core is Python). Fix: winget install Python.Python.3.12"
+        Warn 'Python 3.10+ with SQLite is required. Set $env:RUNNER_PYTHON to the full path to python.exe or install Python with winget install Python.Python.3.12.'
         $missing += "python"
     }
     $bash = Find-GitBash
@@ -234,9 +244,7 @@ function Register-Agents([switch]$Remove) {
     if ($Remove -and -not (Test-Path $register)) { return }
     try {
         if ($Remove) {
-            $record = Join-Path $InstallDir "python.path"
-            $python = if (Test-Path $record) { (Get-Content -Raw $record).Trim() }
-            if (-not $python -or -not (Test-Path -LiteralPath $python -PathType Leaf)) { $python = Find-Python }
+            $python = Find-Python
             if (-not $python) { throw "Python unavailable for MCP cleanup" }
             & $python $register --remove
         } else {
